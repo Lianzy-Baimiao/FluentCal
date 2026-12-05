@@ -161,7 +161,7 @@ impl App {
         gd.set_rubber(l);
         gd.set_rubber_show(true);
         let text = match &to {
-            Some(t) if *t != from && ok => trf("设为“{0}”的前置任务", &[format!("{}", self.doc.tasks.get(t).map_or("", |t| t.title.as_str()))]),
+            Some(t) if *t != from && ok => trf("设为“{0}”的前置任务", &[self.doc.tasks.get(t).map(|t| crate::desk::vm::single_line_title(&t.title)).unwrap_or_default()]),
             Some(t) if *t != from => tr("不能连接（会形成循环或已连接）").into(),
             _ => tr("拖到另一个任务上").into(),
         };

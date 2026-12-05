@@ -12,14 +12,73 @@ use fluentcal_core::tasks::Doc;
 use fluentcal_core::theme::{best_text_on, task_color, Rgba, Tokens, TASK_COLORS};
 use slint::{ModelRc, SharedString, VecModel};
 use std::rc::Rc;
+use crate::notes;
 
 const TITLE_MAX: usize = 200;
-const NOTES_MAX: usize = 5000;
+const NOTES_MAX: usize = notes::MAX_CHARS;
+
+#[derive(Clone)]
+struct NotesState {
+    text: String,
+    anchor: i32,
+    cursor: i32,
+}
+
+/// TextInput clears its undo stack on application assignments. Keep the notes' typing,
+/// formatting and checklist changes together so every action has the same undo order.
+#[derive(Default)]
+pub struct NotesHistory {
+    undo: Vec<NotesState>,
+    redo: Vec<NotesState>,
+    typing: Option<(usize, i64)>,
+}
+
+impl NotesHistory {
+    fn record(&mut self, before: NotesState, after: &str, typing: bool, now: i64) {
+        if before.text == after {
+            return;
+        }
+        let start: usize = before.text.chars().zip(after.chars()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
+        let suffix: usize = before.text[start..].chars().rev().zip(after[start..].chars().rev()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
+        let end = after.len() - suffix;
+        let insertion = typing && before.text.len() - suffix == start && !after[start..end].contains(['\r', '\n']);
+        let merge = insertion && self.typing.is_some_and(|(last, at)| last == start && (0..=1000).contains(&(now - at)));
+        if !merge {
+            const LIMIT: usize = 100;
+            if self.undo.len() == LIMIT {
+                self.undo.remove(0);
+            }
+            self.undo.push(before);
+        }
+        self.redo.clear();
+        self.typing = insertion.then_some((end, now));
+    }
+
+    fn step(&mut self, current: NotesState, redo: bool) -> Option<NotesState> {
+        self.typing = None;
+        let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        let state = from.pop()?;
+        to.push(current);
+        Some(state)
+    }
+
+    fn push(&self, w: &EditorWindow) {
+        w.set_notes_can_undo(!self.undo.is_empty());
+        w.set_notes_can_redo(!self.redo.is_empty());
+    }
+}
+
+fn notes_state(w: &EditorWindow, text: String) -> NotesState {
+    NotesState { text, anchor: w.get_notes_anchor(), cursor: w.get_notes_cursor() }
+}
 
 /// What the window asks for.
 #[derive(Debug, Clone)]
 pub enum Msg {
     Edit(String, String),
+    FormatNotes(String, i32, i32),
+    ToggleNote(i32),
+    NotesHistory(bool),
     ToggleDay(u32),
     ReminderSet(usize, i64),
     ReminderRemove(usize),
@@ -35,8 +94,15 @@ pub enum Msg {
 
 /// Sends the window's callbacks to `to`.
 pub fn wire(w: &EditorWindow, to: Rc<dyn Fn(Msg)>) {
+    w.on_open_note_link(|url| crate::webcmd::open_url(&url));
     let t = to.clone();
     w.on_edit(move |k, v| t(Msg::Edit(k.into(), v.into())));
+    let t = to.clone();
+    w.on_format_notes(move |action, a, b| t(Msg::FormatNotes(action.into(), a, b)));
+    let t = to.clone();
+    w.on_toggle_note(move |offset| t(Msg::ToggleNote(offset)));
+    let t = to.clone();
+    w.on_notes_history(move |redo| t(Msg::NotesHistory(redo)));
     let t = to.clone();
     w.on_toggle_day(move |d| t(Msg::ToggleDay(d.max(0) as u32)));
     let t = to.clone();
@@ -95,7 +161,13 @@ pub fn push(w: &EditorWindow, ed: &Editor, doc: &Doc, today: &str, t: &Tokens, t
     if texts {
         w.set_title_text(d.title.clone().into());
         w.set_notes_text(d.notes.clone().unwrap_or_default().into());
+        w.set_notes_preview(false);
+        w.set_notes_limit(false);
+        w.set_notes_can_undo(false);
+        w.set_notes_can_redo(false);
+        w.invoke_restore_notes_selection(0, 0);
     }
+    sync::rows(&w.get_notes_rows(), notes::rows(d.notes.as_deref().unwrap_or_default()), |m| w.set_notes_rows(m));
     let v = ed.view(doc, today);
     let mut days = vec![false; 7];
     for wd in &v.weekdays {
@@ -168,10 +240,46 @@ pub fn push(w: &EditorWindow, ed: &Editor, doc: &Doc, today: &str, t: &Tokens, t
 }
 
 /// Applies `m` to the draft; the returned effect has the edit to write and what to show.
-pub fn handle(w: &EditorWindow, ed: &mut Editor, doc: &Doc, m: Msg, today: &str, now_ms: i64) -> Effect {
+pub fn handle(w: &EditorWindow, ed: &mut Editor, history: &mut NotesHistory, doc: &Doc, m: Msg, today: &str, now_ms: i64) -> Effect {
     // (the window may have stayed open over midnight: a tick is dated the day it is made)
     ed.set_today(today);
     match m {
+        Msg::FormatNotes(action, anchor, cursor) => {
+            let text = w.get_notes_text();
+            if let Some(formatted) = notes::format(&text, &action, anchor, cursor) {
+                history.record(NotesState { text: text.to_string(), anchor, cursor }, &formatted.text, false, now_ms);
+                history.push(w);
+                w.set_notes_limit(false);
+                w.set_notes_text(formatted.text.clone().into());
+                ed.edit("notes", &formatted.text);
+                w.invoke_select_notes(formatted.anchor, formatted.cursor);
+            } else {
+                w.set_notes_limit(true);
+            }
+            Effect::default()
+        }
+        Msg::ToggleNote(offset) => {
+            if let Some(text) = notes::toggle(&w.get_notes_text(), offset) {
+                let before = notes_state(w, w.get_notes_text().to_string());
+                let (anchor, cursor) = (before.anchor, before.cursor);
+                history.record(before, &text, false, now_ms);
+                history.push(w);
+                w.set_notes_text(text.clone().into());
+                ed.edit("notes", &text);
+                w.invoke_restore_notes_selection(anchor, cursor);
+            }
+            Effect::default()
+        }
+        Msg::NotesHistory(redo) => {
+            if let Some(state) = history.step(notes_state(w, w.get_notes_text().to_string()), redo) {
+                w.set_notes_text(state.text.clone().into());
+                ed.edit("notes", &state.text);
+                w.invoke_restore_notes_selection(state.anchor, state.cursor);
+                w.set_notes_limit(false);
+            }
+            history.push(w);
+            Effect::default()
+        }
         Msg::Edit(k, v) if k == "group" && v == "__manage__" => Effect::default(),
         // a preset group (生日、工作…) that isn't there yet: made now, like 新建分组's 创建
         Msg::Edit(k, v) if k == "group" && v.starts_with(fluentcal_core::tasks::PRESET_PREFIX) => {
@@ -179,19 +287,23 @@ pub fn handle(w: &EditorWindow, ed: &mut Editor, doc: &Doc, m: Msg, today: &str,
             Effect { edit: ed.pick_preset(doc, key).unwrap_or_default(), ..Default::default() }
         }
         Msg::Edit(k, v) => {
+            if k == "notes" { w.set_notes_limit(false); }
             // 0.2's maxlength: 200 for the title, 5000 for the notes
             let max = match k.as_str() {
                 "title" => TITLE_MAX,
                 "notes" => NOTES_MAX,
                 _ => usize::MAX,
             };
-            if v.chars().count() > max {
-                let cut: String = v.chars().take(max).collect();
-                if k == "title" { w.set_title_text(cut.clone().into()) } else { w.set_notes_text(cut.clone().into()) }
-                ed.edit(&k, &cut);
-            } else {
-                ed.edit(&k, &v);
+            let value: String = v.chars().take(max).collect();
+            if k == "notes" {
+                let before = ed.draft.as_ref().and_then(|d| d.notes.clone()).unwrap_or_default();
+                history.record(notes_state(w, before), &value, true, now_ms);
+                history.push(w);
             }
+            if value != v {
+                if k == "title" { w.set_title_text(value.clone().into()) } else { w.set_notes_text(value.clone().into()) }
+            }
+            ed.edit(&k, &value);
             Effect::default()
         }
         Msg::ToggleDay(d) => {

@@ -82,6 +82,7 @@ struct Player<'a> {
     w: &'a MinimalSoftwareWindow,
     clock: &'a Cell<Duration>,
     size: PhysicalSize,
+    desk_window: Option<DeskWindow>,
 }
 
 impl Player<'_> {
@@ -97,6 +98,9 @@ impl Player<'_> {
         slint::platform::update_timers_and_animations();
     }
     fn send(&self, e: WindowEvent) {
+        if let Some(window) = &self.desk_window {
+            fluentcal_app::desk::prepare_tooltip_event(window, &e);
+        }
         self.w.dispatch_event(e);
         self.tick(16);
     }
@@ -242,7 +246,7 @@ fn main() {
     sw.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
     sw.set_size(size);
     show();
-    let player = Player { w: &sw, clock: &clock, size };
+    let player = Player { w: &sw, clock: &clock, size, desk_window: desk.as_ref().map(|d| d.window.clone_strong()) };
     player.tick(16);
     // The desk's lane capacity comes from the layout; lay the chips out again until it settles.
     if let Some(d) = desk.as_mut() {

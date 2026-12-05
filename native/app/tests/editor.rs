@@ -15,6 +15,190 @@ struct T {
 }
 
 #[test]
+fn notes_toolbar_and_checklist_save_and_reopen() {
+    let original = "帮助文档\n导入账号\n提交申请";
+    let t = start("rich-notes", &[json!({"id":"a","title":"说明","start":"2026-12-04","notes":original})]);
+    let w = t.open(|a| a.open_editor_task("a", None));
+    w.window().set_size(slint::LogicalSize::new(900.0, 1600.0));
+    settle();
+    assert_eq!(w.get_notes_text(), original);
+    assert!(!w.get_dirty(), "opening legacy notes must not change them");
+    let bold = t.find(&w, "加粗");
+    t.click(&w, &bold);
+    assert!(w.get_notes_text().contains("**"), "formatting inserts editable bold text");
+    t.ctrl(&w, "a");
+    t.key(&w, "帮助文档\n导入账号\n提交申请");
+    t.ctrl(&w, "a");
+    t.click(&w, &t.find(&w, "待办清单"));
+    assert_eq!(w.get_notes_text(), "- [ ] 帮助文档\n- [ ] 导入账号\n- [ ] 提交申请");
+    t.click(&w, &t.find(&w, "预览备注"));
+    t.click(&w, &t.find(&w, "导入账号"));
+    assert_eq!(w.get_notes_text(), "- [ ] 帮助文档\n- [x] 导入账号\n- [ ] 提交申请");
+    assert_eq!(t.task("a").unwrap()["notes"], original, "preview checks edit the draft");
+    t.click(&w, &t.find(&w, "保存"));
+    let saved = t.task("a").unwrap()["notes"].as_str().unwrap().to_owned();
+    with(|a| a.store.flush());
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(t.dir.join("data.json")).unwrap()).unwrap();
+    assert_eq!(stored["tasks"]["a"]["notes"], saved, "disk and sync payload retain the Markdown string");
+    assert_eq!(fluentcal_core::tasks::Doc::from_value(&stored).tasks["a"].notes.as_deref(), Some(saved.as_str()));
+    let reopened = t.open(|a| a.open_editor_task("a", None));
+    assert_eq!(reopened.get_notes_text(), saved);
+    assert!(!reopened.get_dirty());
+}
+
+#[test]
+fn notes_typing_and_formatting_share_undo_redo_history() {
+    let t = start("notes-history", &[json!({"id":"a","title":"说明","start":"2026-12-04"})]);
+    let w = t.open(|a| a.open_editor_task("a", None));
+    w.window().set_size(slint::LogicalSize::new(900.0, 1600.0));
+    settle();
+    assert!(!w.get_notes_can_undo() && !w.get_notes_can_redo());
+    w.invoke_select_notes(0, 0);
+    t.key(&w, "中");
+    t.key(&w, "文");
+    w.invoke_select_notes(0, 6);
+    t.click(&w, &t.find(&w, "加粗"));
+    assert_eq!(w.get_notes_text(), "**中文**");
+    t.ctrl(&w, "z");
+    assert_eq!(w.get_notes_text(), "中文", "undo removes the formatting first");
+    assert_eq!((w.get_notes_anchor(), w.get_notes_cursor()), (0, 6), "format undo restores the selected Chinese text");
+    t.ctrl(&w, "z");
+    assert_eq!(w.get_notes_text(), "", "consecutive typing remains undoable as one edit");
+    assert!(!w.get_notes_can_undo() && w.get_notes_can_redo());
+    t.ctrl(&w, "y");
+    assert_eq!(w.get_notes_text(), "中文");
+    let shift: slint::SharedString = Key::Shift.into();
+    w.window().dispatch_event(WindowEvent::KeyPressed { text: shift.clone() });
+    t.ctrl(&w, "z");
+    w.window().dispatch_event(WindowEvent::KeyReleased { text: shift });
+    settle();
+    assert_eq!(w.get_notes_text(), "**中文**", "Ctrl+Shift+Z redoes formatting");
+    t.click(&w, &t.find(&w, "撤销"));
+    assert_eq!(w.get_notes_text(), "中文");
+    w.invoke_select_notes(6, 6);
+    t.key(&w, "!");
+    assert!(!w.get_notes_can_redo(), "a new edit replaces the redo branch");
+    t.ctrl(&w, "y");
+    assert_eq!(w.get_notes_text(), "中文!");
+    assert!(t.task("a").unwrap().get("notes").is_none(), "history edits remain in the draft");
+    t.ctrl(&w, "s");
+    assert_eq!(t.task("a").unwrap()["notes"], "中文!");
+}
+
+#[test]
+fn notes_preview_checklist_undo_redo_stays_in_preview() {
+    let original = "- [ ] 中文\n- [ ] 第二项";
+    let t = start("notes-check-history", &[json!({"id":"a","title":"说明","start":"2026-12-04","notes":original})]);
+    let w = t.open(|a| a.open_editor_task("a", None));
+    w.window().set_size(slint::LogicalSize::new(900.0, 1600.0));
+    settle();
+    t.click(&w, &t.find(&w, "预览备注"));
+    t.click(&w, &t.find(&w, "中文"));
+    assert_eq!(w.get_notes_text(), "- [x] 中文\n- [ ] 第二项");
+    t.ctrl(&w, "z");
+    assert_eq!(w.get_notes_text(), original);
+    assert!(w.get_notes_preview(), "undo keeps the preview open");
+    assert!(!w.get_dirty(), "undoing the only check restores the saved draft");
+    t.click(&w, &t.find(&w, "重做"));
+    assert_eq!(w.get_notes_text(), "- [x] 中文\n- [ ] 第二项");
+    assert!(w.get_notes_preview());
+    assert_eq!(t.task("a").unwrap()["notes"], original);
+    t.click(&w, &t.find(&w, "保存"));
+    assert_eq!(t.task("a").unwrap()["notes"], "- [x] 中文\n- [ ] 第二项");
+}
+
+#[test]
+fn notes_history_restores_deleted_cursor_and_replaced_selection() {
+    let original = "甲😀乙";
+    let t = start("notes-selection-history", &[json!({"id":"a","title":"说明","start":"2026-12-04","notes":original})]);
+    let w = t.open(|a| a.open_editor_task("a", None));
+    w.window().set_size(slint::LogicalSize::new(900.0, 1600.0));
+    settle();
+    w.invoke_select_notes(7, 7);
+    t.key(&w, &slint::SharedString::from(Key::Backspace));
+    assert_eq!(w.get_notes_text(), "甲乙");
+    t.ctrl(&w, "z");
+    assert_eq!(w.get_notes_text(), original);
+    assert_eq!((w.get_notes_anchor(), w.get_notes_cursor()), (7, 7), "undo restores the caret after the deleted emoji");
+    w.invoke_select_notes(7, 3);
+    t.key(&w, "替换");
+    assert_eq!(w.get_notes_text(), "甲替换乙");
+    t.ctrl(&w, "z");
+    assert_eq!(w.get_notes_text(), original);
+    assert_eq!((w.get_notes_anchor(), w.get_notes_cursor()), (7, 3), "undo restores the original backward selection");
+    t.ctrl(&w, "y");
+    assert_eq!(w.get_notes_text(), "甲替换乙");
+    assert_eq!((w.get_notes_anchor(), w.get_notes_cursor()), (9, 9));
+    assert_eq!(t.task("a").unwrap()["notes"], original, "undo and redo only change the draft");
+}
+
+#[test]
+fn notes_format_limit_preserves_text_and_history() {
+    let original = "中".repeat(5000);
+    let t = start("notes-format-limit", &[json!({"id":"a","title":"说明","start":"2026-12-04","notes":original})]);
+    let w = t.open(|a| a.open_editor_task("a", None));
+    w.window().set_size(slint::LogicalSize::new(900.0, 1600.0));
+    settle();
+    w.invoke_select_notes(0, 3);
+    t.click(&w, &t.find(&w, "加粗"));
+    assert!(w.get_notes_limit());
+    assert_eq!(w.get_notes_text(), original.as_str());
+    assert!(!w.get_dirty() && !w.get_notes_can_undo());
+    w.invoke_select_notes(0, 15);
+    t.key(&w, &slint::SharedString::from(Key::Delete));
+    assert!(!w.get_notes_limit());
+    w.invoke_select_notes(0, 3);
+    t.click(&w, &t.find(&w, "加粗"));
+    assert_eq!(w.get_notes_text().chars().count(), 4999);
+    t.ctrl(&w, "z");
+    t.ctrl(&w, "z");
+    assert_eq!(w.get_notes_text(), original.as_str());
+    assert!(!w.get_dirty());
+}
+
+#[test]
+fn notes_history_is_cleared_when_switching_tasks() {
+    let t = start("notes-history-switch", &[
+        json!({"id":"a","title":"第一项","start":"2026-12-04","notes":"原文"}),
+        json!({"id":"b","title":"第二项","start":"2026-12-04","notes":"另一段备注"}),
+    ]);
+    let w = t.open(|a| a.open_editor_task("a", None));
+    w.window().set_size(slint::LogicalSize::new(900.0, 1600.0));
+    settle();
+    w.invoke_select_notes(6, 6);
+    t.key(&w, "!");
+    w.invoke_select_notes(0, 6);
+    t.click(&w, &t.find(&w, "加粗"));
+    t.ctrl(&w, "z");
+    assert!(w.get_notes_can_undo() && w.get_notes_can_redo());
+    run(|a| a.open_editor_task("b", None));
+    settle();
+    t.click(&w, &t.find(&w, "放弃"));
+    assert_eq!(w.get_notes_text(), "另一段备注");
+    assert!(!w.get_notes_can_undo() && !w.get_notes_can_redo());
+    w.invoke_select_notes(0, 0);
+    t.ctrl(&w, "z");
+    t.ctrl(&w, "y");
+    assert_eq!(w.get_notes_text(), "另一段备注", "the previous task's history cannot alter this task");
+    assert!(!w.get_dirty());
+    assert_eq!(t.task("a").unwrap()["notes"], "原文");
+}
+
+#[test]
+fn notes_preview_wraps_long_paragraphs_in_a_narrow_window() {
+    let notes = "这是一段需要在窄窗口自动换行的备注，所有文字都应完整显示。".repeat(8);
+    let t = start("notes-preview-wrap", &[json!({"id":"a","title":"说明","start":"2026-12-04","notes":notes})]);
+    let w = t.open(|a| a.open_editor_task("a", None));
+    w.window().set_size(slint::LogicalSize::new(520.0, 2000.0));
+    settle();
+    t.click(&w, &t.find(&w, "预览备注"));
+    let paragraph = t.find(&w, &notes);
+    assert!(paragraph.size().height > 40.0, "a long paragraph wraps to several lines: {:?}", paragraph.size());
+    assert!(paragraph.size().width < 520.0, "preview stays inside the window");
+    assert_eq!(w.get_notes_text(), notes.as_str());
+}
+
+#[test]
 fn color_spectrum_is_draft_until_confirm_and_save() {
     let today=fluentcal_core::date::today();
     let t=start("color-picker",&[json!({"id":"a","title":"颜色测试","start":today,"color":"#FF0000"})]);

@@ -1,0 +1,62 @@
+// Shared parsed rows; the tooltip uses a compact, read-only rendering. Keep this file
+// independent of controls and overlays so both the editor and tooltip can import it.
+import { Theme } from "theme.slint";
+import { Icon, Glyph } from "icons.slint";
+
+export struct NoteRow {
+    body: styled-text,
+    label: string,
+    prefix: string,
+    indent: int,
+    checklist: bool,
+    checked: bool,
+    offset: int,
+}
+
+export component NotePreview {
+    in property <[NoteRow]> rows;
+    preferred-height: lines.preferred-height;
+    lines := VerticalLayout {
+        width: root.width;
+        spacing: 3px;
+        for row in root.rows: Rectangle {
+            height: max(16px, paragraph.preferred-height);
+            if row.checklist: Rectangle {
+                x: row.indent * 6px;
+                y: 1px;
+                width: 14px;
+                height: 14px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: row.checked ? Theme.c.accent-fill : Theme.c.control-strong-stroke;
+                background: row.checked ? Theme.c.accent-fill : transparent;
+                if row.checked: Icon {
+                    glyph: Glyph.check-mark;
+                    size: 10px;
+                    color: Theme.c.text-on-accent;
+                }
+            }
+            marker := Text {
+                x: row.indent * 6px;
+                width: row.prefix == "" ? 0px : self.preferred-width;
+                height: 16px;
+                text: row.prefix;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.c.text-primary;
+                accessible-role: none;
+            }
+            paragraph := StyledText {
+                x: row.indent * 6px + (row.checklist ? 20px : row.prefix != "" ? marker.width + 6px : 0px);
+                width: max(0px, parent.width - self.x);
+                height: self.preferred-height;
+                text: row.body;
+                default-font-family: Theme.font-ui;
+                default-font-size: 12px;
+                default-color: Theme.c.text-primary;
+                link-color: Theme.c.accent-text;
+                accessible-role: none;
+            }
+        }
+    }
+}

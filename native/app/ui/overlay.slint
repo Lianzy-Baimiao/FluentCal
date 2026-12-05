@@ -5,6 +5,7 @@
 // state up to date) and `TipLayer {}` as its last child.
 
 import { Theme, BoxShadow } from "theme.slint";
+import { NoteRow, NotePreview } from "note_view.slint";
 
 // Where a popup sits relative to its anchor (placement.ts).
 export enum Placement { bottom-start, bottom-end, bottom, top-start, top-end, top, right-start, left-start }
@@ -100,6 +101,8 @@ export component FocusRing {
 // when another tip was visible within the last 400 ms.
 export global Tip {
     out property <string> text;
+    out property <[NoteRow]> notes;
+    pure callback parse-notes(string) -> [NoteRow];
     // Anchor rect in window coordinates.
     out property <length> ax;
     out property <length> ay;
@@ -124,6 +127,7 @@ export global Tip {
         self.warm = self.shown || animation-tick() - self.last-hide < 400ms;
         self.token += 1;
         self.text = text;
+        self.notes = [];
         self.ax = x;
         self.ay = y;
         self.aw = w;
@@ -133,6 +137,14 @@ export global Tip {
         self.shown = false;
         self.pending = true;
         return self.token;
+    }
+    // Only the notes are Markdown. Titles, dates and normal control tips stay literal.
+    public function enter-notes-on(layer: int, text: string, source: string, x: length, y: length, w: length, h: length, bottom: bool) -> int {
+        let t = self.enter-on(layer, text, x, y, w, h, bottom);
+        if t >= 0 && source != "" {
+            self.notes = self.parse-notes(source);
+        }
+        return t;
     }
     public function leave(t: int) {
         if t == self.token {
@@ -158,16 +170,25 @@ export global Tip {
 // popups (layer 1).
 export component TipLayer {
     in property <int> layer;
-    property <length> max-text: 320px - 18px;
-    property <length> tw: min(measure.preferred-width, max-text);
+    property <bool> has-notes: Tip.notes.length > 0;
+    property <length> max-text: max(1px, min(320px, Overlay.win-w - 8px) - 18px);
+    property <length> tw: has-notes ? max-text : min(measure.preferred-width, max-text);
     property <length> w: tw + 18px;
-    property <length> h: wrapped.preferred-height + 13px;
-    property <bool> top-fits: Tip.ay - h - 8px >= 4px;
-    property <bool> bottom-fits: Tip.ay + Tip.ah + h + 8px <= Overlay.win-h - 4px;
-    property <bool> on-top: Tip.prefer-bottom ? !bottom-fits : top-fits;
+    property <length> desired-height: wrapped.preferred-height + 13px + (has-notes ? 6px + min(note-content.preferred-height, 240px) + (note-content.preferred-height > 240px ? 18px : 0px) : 0px);
+    // StyledText handles pointer events. Keep the entire clipped tooltip off its anchor,
+    // even in a short window, so moving/clicking the task never hits its own preview.
+    property <length> above: max(0px, Tip.ay - 12px);
+    property <length> below: max(0px, Overlay.win-h - Tip.ay - Tip.ah - 12px);
+    property <bool> top-fits: desired-height <= above;
+    property <bool> bottom-fits: desired-height <= below;
+    property <bool> on-top: Tip.prefer-bottom ? (!bottom-fits && (top-fits || above > below)) : (top-fits || (!bottom-fits && above > below));
+    property <length> h: min(desired-height, on-top ? above : below);
+    property <length> notes-limit: max(0px, h - wrapped.preferred-height - 19px);
+    property <bool> truncated: has-notes && note-content.preferred-height > min(240px, notes-limit);
+    property <length> notes-height: has-notes ? min(note-content.preferred-height, max(0px, min(240px, notes-limit - (truncated ? 18px : 0px)))) : 0px;
     property <length> left: max(4px, min(Tip.ax + Tip.aw / 2 - w / 2, Overlay.win-w - w - 4px));
-    property <length> top: max(4px, min(on-top ? Tip.ay - h - 8px : Tip.ay + Tip.ah + 8px, Overlay.win-h - h - 4px));
-    property <bool> active: Tip.shown && Tip.layer == root.layer;
+    property <length> top: on-top ? Tip.ay - h - 8px : Tip.ay + Tip.ah + 8px;
+    property <bool> active: Tip.shown && Tip.layer == root.layer && h > 0px;
     x: 0;
     y: 0;
     width: Overlay.win-w;
@@ -180,16 +201,19 @@ export component TipLayer {
     measure := Text {
         visible: false;
         text: Tip.text;
+        font-family: Theme.font-ui;
         font-size: 12px;
     }
     wrapped := Text {
         visible: false;
         width: root.tw;
         text: Tip.text;
+        font-family: Theme.font-ui;
         font-size: 12px;
         wrap: word-wrap;
     }
-    if active: Rectangle {
+    Rectangle {
+        visible: root.active;
         x: left;
         y: top;
         width: w;
@@ -205,15 +229,47 @@ export component TipLayer {
             border-width: 1px;
             border-color: Theme.c.surface-stroke-flyout;
         }
-        Text {
+        Rectangle {
             x: 9px;
             y: 6px;
             width: tw;
-            text: Tip.text;
-            font-size: 12px;
-            color: Theme.c.text-primary;
-            wrap: word-wrap;
-            accessible-role: none;
+            height: max(0px, root.h - 13px);
+            clip: true;
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: wrapped.preferred-height;
+                text: Tip.text;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.c.text-primary;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            notes-viewport := Rectangle {
+                y: wrapped.preferred-height + 6px;
+                width: parent.width;
+                height: root.notes-height;
+                visible: root.has-notes;
+                clip: true;
+                note-content := NotePreview {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    rows: Tip.notes;
+                }
+            }
+            if root.truncated: Text {
+                y: wrapped.preferred-height + 6px + root.notes-height;
+                width: parent.width;
+                height: 18px;
+                text: "…";
+                color: Theme.c.text-secondary;
+                font-size: 12px;
+                accessible-role: none;
+            }
         }
     }
 }

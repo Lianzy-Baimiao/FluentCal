@@ -74,7 +74,7 @@ export component GBarItem {
         mouse-cursor: b.rep ? pointer : grab;
         changed has-hover => {
             if self.has-hover && !GanttData.tip-show {
-                root.tip-token = Tip.enter(root.b.tip, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
+                root.tip-token = Tip.enter-notes-on(0, root.b.tip, root.b.tip-notes, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
             } else {
                 Tip.leave(root.tip-token);
             }
@@ -193,7 +193,7 @@ export component GMilestone {
     TouchArea {
         changed has-hover => {
             if self.has-hover && !GanttData.tip-show {
-                root.tip-token = Tip.enter(root.b.tip, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
+                root.tip-token = Tip.enter-notes-on(0, root.b.tip, root.b.tip-notes, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
             } else {
                 Tip.leave(root.tip-token);
             }

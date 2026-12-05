@@ -256,7 +256,7 @@ impl App {
         }
         // Stays open for the next entry; tell when the new task went behind "+N".
         if let Some(n) = self.desk_overflow_on(&date).filter(|n| *n > 0) {
-            self.notify(&trf("已添加“{0}”（点 +{1} 查看）", &[format!("{}", title), format!("{}", n)]), false);
+            self.notify(&trf("已添加“{0}”（点 +{1} 查看）", &[super::vm::single_line_title(&title), n.to_string()]), false);
         }
     }
 
@@ -343,8 +343,9 @@ impl App {
             None => tasks::delete_task(&self.doc, &t.id, now_ms()),
         };
         self.apply(edit, true);
-        let short: String = t.title.chars().take(16).collect();
-        let name = if t.title.chars().count() > 16 { format!("{short}…") } else { short };
+        let title = super::vm::single_line_title(&t.title);
+        let short: String = title.chars().take(16).collect();
+        let name = if title.chars().count() > 16 { format!("{short}…") } else { short };
         self.notify(&trf("已删除“{0}”", &[format!("{}", name)]), true);
     }
 

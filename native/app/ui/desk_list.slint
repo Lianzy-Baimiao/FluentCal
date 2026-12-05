@@ -90,7 +90,7 @@ component ListItem inherits Rectangle {
     ta := TouchArea {
         changed has-hover => {
             if self.has-hover {
-                root.tip-token = Tip.enter(chip.tip, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
+                root.tip-token = Tip.enter-notes-on(0, chip.tip, chip.tip-notes, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
             } else {
                 Tip.leave(root.tip-token);
             }

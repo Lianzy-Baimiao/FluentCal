@@ -5,7 +5,7 @@ resolver = "2"
 members = ["core", "app"]
 
 [workspace.package]
-version = "0.3.26"
+version = "0.3.27"
 edition = "2021"
 publish = false
 
@@ -19,4 +19,5 @@ strip = true
 # the mixed-DPI drag fix from 0.31 (see vendor/README.md).
 [patch.crates-io]
 i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }
+i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
 winit = { path = "vendor/winit" }

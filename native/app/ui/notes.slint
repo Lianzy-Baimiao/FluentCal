@@ -1,0 +1,249 @@
+import { Theme } from "theme.slint";
+import { Button, ButtonVariant, ButtonSize } from "controls.slint";
+import { Checkbox } from "forms.slint";
+import { ScrollView } from "std-widgets.slint";
+import { NoteRow } from "note_view.slint";
+export { NoteRow }
+
+export component NotesEditor inherits FocusScope {
+    in-out property <string> text;
+    in property <[NoteRow]> rows;
+    in-out property <bool> preview;
+    in property <bool> limit-reached;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    callback edited(string);
+    callback format(string, int, int);
+    callback toggle(int);
+    callback open-link(string);
+    callback history(bool);
+    out property <int> selection-anchor;
+    out property <int> selection-cursor;
+    property <string> selection-text;
+    focus-on-click: false;
+    capture-key-pressed(e) => {
+        if e.modifiers.control && (e.text == "z" || e.text == "Z" || e.text == "\u{1a}") {
+            root.change-history(e.modifiers.shift);
+            return accept;
+        }
+        if e.modifiers.control && (e.text == "y" || e.text == "Y" || e.text == "\u{19}") {
+            root.change-history(true);
+            return accept;
+        }
+        return reject;
+    }
+    function change-history(redo: bool) {
+        root.history(redo);
+        if !root.preview {
+            input.focus();
+        }
+    }
+    public function restore-selection(anchor: int, cursor: int) {
+        root.selection-text = root.text;
+        input.set-selection-offsets(anchor, cursor);
+        root.remember-selection();
+    }
+    function remember-selection() {
+        root.selection-text = root.text;
+        root.selection-anchor = input.anchor-position-byte-offset;
+        root.selection-cursor = input.cursor-position-byte-offset;
+    }
+    function commit-edit() {
+        root.edited(root.text);
+        root.remember-selection();
+    }
+    public function select-range(anchor: int, cursor: int) {
+        root.preview = false;
+        input.focus();
+        root.restore-selection(anchor, cursor);
+    }
+    function apply-format(action: string) {
+        root.format(action, root.selection-anchor, root.selection-cursor);
+    }
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            Text {
+                text: @tr("备注");
+                accessible-role: none;
+                color: Theme.c.text-primary;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                variant: ButtonVariant.subtle;
+                size: ButtonSize.small;
+                text: @tr("撤销");
+                enabled: root.can-undo;
+                clicked => { root.change-history(false); }
+            }
+            Button {
+                variant: ButtonVariant.subtle;
+                size: ButtonSize.small;
+                text: @tr("重做");
+                enabled: root.can-redo;
+                clicked => { root.change-history(true); }
+            }
+            Button {
+                variant: ButtonVariant.subtle;
+                size: ButtonSize.small;
+                text: root.preview ? @tr("编辑备注") : @tr("预览备注");
+                clicked => { root.preview = !root.preview; }
+            }
+        }
+        if !root.preview: HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for tool in [
+                { action: "bold", label: @tr("加粗") },
+                { action: "italic", label: @tr("斜体") },
+                { action: "code", label: @tr("行内代码") },
+                { action: "bullet", label: @tr("项目列表") },
+                { action: "number", label: @tr("编号列表") },
+                { action: "check", label: @tr("待办清单") },
+            ]: Button {
+                variant: ButtonVariant.subtle;
+                size: ButtonSize.small;
+                text: tool.label;
+                clicked => { root.apply-format(tool.action); }
+            }
+        }
+        // Keep the input alive when previewing, so its selection and typing history survive.
+        field := Rectangle {
+            visible: !root.preview;
+            height: root.preview ? 0px : 174px;
+            border-radius: Theme.radius-control;
+            border-width: 1px;
+            border-color: Theme.c.control-stroke;
+            background: input.has-focus ? Theme.c.control-fill-input-active : Theme.c.control-fill;
+            accessible-role: text-input;
+            accessible-label: @tr("备注");
+            accessible-value: root.text;
+            accessible-action-set-value(v) => { root.text = v; root.commit-edit(); }
+            accessible-action-set-selection-offsets(a, b) => { root.select-range(a, b); }
+            ContextMenuArea {
+                Menu {
+                    MenuItem { title: @tr("撤销"); enabled: root.can-undo; activated => { root.change-history(false); } }
+                    MenuItem { title: @tr("重做"); enabled: root.can-redo; activated => { root.change-history(true); } }
+                    MenuItem { title: @tr("剪切"); activated => { input.cut(); } }
+                    MenuItem { title: @tr("复制"); activated => { input.copy(); } }
+                    MenuItem { title: @tr("粘贴"); activated => { input.paste(); } }
+                    MenuItem { title: @tr("全选"); activated => { input.select-all(); } }
+                }
+                source-scroll := ScrollView {
+                    x: 12px;
+                    y: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height - 24px;
+                    content-width: self.visible-width;
+                    content-height: max(input.preferred-height, self.visible-height);
+                    input := TextInput {
+                        width: source-scroll.visible-width;
+                        height: source-scroll.content-height;
+                        page-height: source-scroll.visible-height;
+                        text <=> root.text;
+                        single-line: false;
+                        wrap: word-wrap;
+                        font-family: Theme.font-ui;
+                        font-size: 14px;
+                        color: Theme.c.text-primary;
+                        selection-background-color: Theme.c.accent-fill;
+                        selection-foreground-color: Theme.c.text-on-accent;
+                        edited => { root.commit-edit(); }
+                        cursor-position-changed(p) => {
+                            // TextInput clears its selection on focus loss. Keep the last editing
+                            // selection while a toolbar button has keyboard or pointer focus.
+                            // An edit changes the cursor before invoking edited. Retain the
+                            // previous selection until the host records it for undo (also IME).
+                            if self.text == root.selection-text {
+                                root.remember-selection();
+                            }
+                            if p.y + source-scroll.content-y < 0px {
+                                source-scroll.content-y = min(0px, -p.y);
+                            } else if p.y + source-scroll.content-y > source-scroll.visible-height - 20px {
+                                source-scroll.content-y = min(0px, max(source-scroll.visible-height - self.height, source-scroll.visible-height - p.y - 20px));
+                            }
+                        }
+                        key-pressed(e) => {
+                            if e.modifiers.control && (e.text == "b" || e.text == "B") {
+                                root.apply-format("bold");
+                                return accept;
+                            }
+                            if e.modifiers.control && (e.text == "i" || e.text == "I") {
+                                root.apply-format("italic");
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+            }
+            if root.text == "" && input.preedit-text == "": Text {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                text: @tr("备注");
+                color: Theme.c.text-secondary;
+            }
+            Rectangle {
+                x: 4px;
+                y: parent.height - 2px;
+                height: 2px;
+                width: parent.width - 8px;
+                background: input.has-focus ? Theme.c.accent-fill : transparent;
+            }
+        }
+        if root.preview: ScrollView {
+            height: 240px;
+            content-width: self.visible-width;
+            content-height: rendered.preferred-height;
+            rendered := VerticalLayout {
+                width: parent.visible-width;
+                spacing: 4px;
+                padding: 8px;
+                for row in root.rows: Rectangle {
+                    // Measure height using the actual available text width. An intrinsic
+                    // horizontal-layout measurement can leave wrapped text one line high.
+                    height: max(20px, paragraph.preferred-height);
+                    if row.checklist: Checkbox {
+                        x: row.indent * 7px;
+                        y: 0px;
+                        width: 20px;
+                        height: 20px;
+                        checked: row.checked;
+                        accessible-label: row.label;
+                        toggled => { root.toggle(row.offset); }
+                    }
+                    marker := Text {
+                        x: row.indent * 7px;
+                        y: 0px;
+                        width: row.prefix == "" ? 0px : self.preferred-width;
+                        height: 20px;
+                        visible: row.prefix != "";
+                        text: row.prefix;
+                        color: Theme.c.text-primary;
+                    }
+                    paragraph := StyledText {
+                        x: row.indent * 7px + (row.checklist ? 28px : row.prefix != "" ? marker.width + 8px : 0px);
+                        y: 0px;
+                        width: max(0px, parent.width - self.x);
+                        height: self.preferred-height;
+                        text: row.body;
+                        default-font-family: Theme.font-ui;
+                        default-font-size: 14px;
+                        default-color: Theme.c.text-primary;
+                        link-color: Theme.c.accent-text;
+                        link-clicked(url) => { root.open-link(url); }
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: row.checklist ? "" : row.label;
+                    }
+                }
+            }
+        }
+        if root.limit-reached: Text {
+            text: @tr("备注最多 5000 个字符，无法添加格式。");
+            color: Theme.c.critical;
+            wrap: word-wrap;
+        }
+    }
+}

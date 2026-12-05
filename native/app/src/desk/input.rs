@@ -136,7 +136,7 @@ impl App {
         let Some(t) = self.doc.tasks.get(task_id) else { return };
         let start = occurrence_on(t, date).map_or_else(|| t.start.clone(), |o| o.start);
         let offset = held.map_or(0, |at| diff_days(&start, &at));
-        let title = t.title.clone();
+        let title = super::vm::single_line_title(&t.title);
         self.desk.drag = Some(super::live::Drag { key: key.into(), task_id: task_id.into(), date: date.into(), title, x, y, offset, active: false, from_list, stale: false });
     }
 

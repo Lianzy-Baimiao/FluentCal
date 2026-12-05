@@ -21,8 +21,9 @@ use windows_sys::Win32::Foundation::{
     GetLastError, FALSE, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_FAILED, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, RedrawWindow, ScreenToClient,
-    ValidateRect, MONITORINFO, MONITOR_DEFAULTTONULL, RDW_INTERNALPAINT, SC_SCREENSAVE,
+    GetMonitorInfoW, GetUpdateRect, MonitorFromRect, MonitorFromWindow, RedrawWindow,
+    ScreenToClient, ValidateRect, MONITORINFO, MONITOR_DEFAULTTONULL, RDW_INTERNALPAINT,
+    RDW_INVALIDATE, SC_SCREENSAVE,
 };
 use windows_sys::Win32::System::Ole::RevokeDragDrop;
 use windows_sys::Win32::System::Threading::{
@@ -1275,13 +1276,20 @@ unsafe fn public_window_callback_inner(
         },
 
         WM_PAINT => {
-            userdata.window_state_lock().redraw_requested =
-                userdata.event_loop_runner.should_buffer();
+            let deferred = userdata.event_loop_runner.should_buffer();
+            userdata.window_state_lock().redraw_requested = deferred;
+
+            // FluentCal patch: DefWindowProcW validates the update region even when the
+            // redraw is deferred. Preserve that damage for the later redraw so software
+            // presenters can distinguish lost client pixels from an internal repaint.
+            let mut damage = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let preserve_damage =
+                deferred && unsafe { GetUpdateRect(window, &mut damage, FALSE) } != 0;
 
             // We'll buffer only in response to `UpdateWindow`, if win32 decides to redraw the
             // window outside the normal flow of the event loop. This way mark event as handled
             // and request a normal redraw with `RedrawWindow`.
-            if !userdata.event_loop_runner.should_buffer() {
+            if !deferred {
                 userdata.send_event(Event::WindowEvent {
                     window_id: RootWindowId(WindowId(window)),
                     event: WindowEvent::RedrawRequested,
@@ -1294,7 +1302,14 @@ unsafe fn public_window_callback_inner(
             // after marking `WM_PAINT` as handled.
             result = ProcResult::Value(unsafe { DefWindowProcW(window, msg, wparam, lparam) });
             if std::mem::take(&mut userdata.window_state_lock().redraw_requested) {
-                unsafe { RedrawWindow(window, ptr::null(), 0, RDW_INTERNALPAINT) };
+                unsafe {
+                    RedrawWindow(
+                        window,
+                        if preserve_damage { &damage } else { ptr::null() },
+                        0,
+                        RDW_INTERNALPAINT | if preserve_damage { RDW_INVALIDATE } else { 0 },
+                    )
+                };
             }
         },
         WM_WINDOWPOSCHANGING => {

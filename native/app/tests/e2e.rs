@@ -16,6 +16,340 @@ struct T {
 }
 
 #[test]
+fn desktop_shows_multiline_task_titles_on_one_line() {
+    let today = fluentcal_core::date::today();
+    let raw = "发布  v2\r\n\r\n  检查\r接口\n数据\u{85}说明\u{2028}甲\u{2029}乙\u{b}丙\u{c}丁";
+    let label = "发布  v2 检查 接口 数据 说明 甲 乙 丙 丁";
+    let doc = doc_with(&[json!({
+        "id": "target", "title": raw, "start": today,
+        "end": fluentcal_core::date::add_days(&today, 1), "countdown": true,
+    })], json!({"calendar": {"view":"month","countdownFestival":false}}));
+    let t = start("multiline-title", Some(doc));
+    let chip = t.w.get_weeks().iter().find_map(|w| w.chips.iter().find(|c| c.task_id == "target")).unwrap();
+    assert_eq!(chip.title, label);
+    assert_eq!(t.w.get_all_countdowns().iter().find(|c| c.task_id == "target").unwrap().label, label);
+
+    t.ctrl("f");
+    t.type_text("检查");
+    assert_eq!(t.w.get_search_hits().row_data(0).unwrap().title, label);
+    with(|a| a.desk_close_popups()).unwrap();
+    with(|a| a.desk_set_view("list")).unwrap();
+    settle();
+    assert_eq!(t.w.get_list_rows().iter().find(|r| r.chip.task_id == "target").unwrap().chip.title, label);
+    with(|a| a.desk_set_view("gantt")).unwrap();
+    settle();
+    with(|a| {
+        let chart = a.desk.gantt.model.as_ref().unwrap();
+        assert_eq!(chart.rows.iter().find(|r| r.id == "target").unwrap().name, label);
+        assert_eq!(chart.bars.iter().find(|b| b.g.task_id == "target").unwrap().g.title, label);
+        a.gantt_start_rename("t:target");
+        assert_eq!(a.desk.window.global::<fluentcal_app::GanttData>().get_rename_text(), raw);
+        assert_eq!(a.store.snapshot()["tasks"]["target"]["title"], raw);
+    }).unwrap();
+    with(|a| a.open_editor_task("target", None)).unwrap();
+    settle();
+    let editor = with(|a| a.editor_window().unwrap()).unwrap();
+    assert_eq!(editor.get_title_text(), raw);
+    editor.invoke_save();
+    settle();
+    assert_eq!(with(|a| a.store.snapshot()["tasks"]["target"]["title"].clone()).unwrap(), raw);
+}
+
+fn task_note_tip_source() -> String {
+    format!("**重点内容**\n*斜体内容*\n`sample_code`\n{}\n- [ ] 待处理\n- [x] 已处理", "补充说明".repeat(40))
+}
+
+fn tip_advance(ms: u64) {
+    for _ in 0..ms / 10 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+    }
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::ZERO);
+}
+
+fn start_tip_test(name: &str, doc: Value) -> T {
+    let t = start_on(name, Some(doc), Box::new(TestingBackend::new(
+        TestingBackendOptions { mock_time: true, threading: false, ..Default::default() }
+    )));
+    tip_advance(200);
+    t
+}
+
+/// Exercise the actual item's hover handler and the tooltip's delay timer. Parsing a
+/// tooltip must not write the task collections, including their sync generation.
+fn hover_tip(t: &T, item: &ElementHandle) {
+    let before = with(|a| (a.store.data_gen(), a.store.snapshot()["tasks"].clone())).unwrap();
+    t.ev(WindowEvent::PointerMoved { position: LogicalPosition::new(1.0, 1.0) });
+    tip_advance(30);
+    t.ev(WindowEvent::PointerMoved { position: t.at(item, item.size().width / 2.0, item.size().height / 2.0) });
+    tip_advance(700);
+    assert!(t.w.global::<fluentcal_app::Tip>().get_shown(), "hover reveals the tooltip after its delay");
+    assert_eq!(with(|a| (a.store.data_gen(), a.store.snapshot()["tasks"].clone())).unwrap(), before, "viewing notes does not edit task data");
+}
+
+fn assert_task_note_tip(t: &T, title: &str, layer: i32) {
+    let tip = t.w.global::<fluentcal_app::Tip>();
+    let text = tip.get_text();
+    assert_eq!(text.lines().next(), Some(title), "Markdown-looking titles stay literal");
+    assert!(!text.contains("重点内容"), "notes are not duplicated as raw Markdown in the metadata");
+    assert_eq!(tip.get_layer(), layer);
+    let rows: Vec<_> = tip.get_notes().iter().collect();
+    assert_eq!(rows.len(), 6, "the entire note is parsed before the tooltip clips it");
+    for (row, markdown) in rows.iter().zip(["**重点内容**", "*斜体内容*", "`sample_code`"]) {
+        assert!(row.body == slint::StyledText::from_markdown(markdown).unwrap(), "note style survives hover: {markdown}");
+    }
+    assert_eq!(rows[3].label, "补充说明".repeat(40), "long notes are not truncated at 120 characters");
+    assert_eq!(rows.iter().filter(|r| r.checklist).map(|r| (r.label.to_string(), r.checked)).collect::<Vec<_>>(), [("待处理".to_owned(), false), ("已处理".to_owned(), true)]);
+}
+
+#[test]
+fn task_note_tooltip_month_list_and_plain_control() {
+    let today = fluentcal_core::date::today();
+    let title = "任务 **标题**";
+    let t = start_tip_test("note-tip-month-list", doc_with(&[json!({
+        "title": title, "start": today, "notes": task_note_tip_source(),
+    })], json!({"calendar":{"view":"month","countdownFestival":false}})));
+    hover_tip(&t, &t.find(title));
+    assert_task_note_tip(&t, title, 0);
+
+    hover_tip(&t, &t.find("设置"));
+    let tip = t.w.global::<fluentcal_app::Tip>();
+    assert_eq!(tip.get_text(), "设置");
+    assert_eq!(tip.get_notes().row_count(), 0, "ordinary controls clear the previous task's rich rows");
+
+    with(|a| a.desk_set_view("list")).unwrap();
+    tip_advance(200);
+    hover_tip(&t, &t.find(title));
+    assert_task_note_tip(&t, title, 0);
+    t.ev(WindowEvent::PointerMoved { position: LogicalPosition::new(1.0, 1.0) });
+    tip_advance(30);
+    assert!(!tip.get_shown(), "leaving the item hides its tooltip");
+}
+
+#[test]
+fn task_note_tooltip_small_window_keeps_hover_and_clicks_on_task() {
+    let today = fluentcal_core::date::today();
+    let title = "短窗任务";
+    let notes = format!("**小窗口长备注** {}", "这是一段用于验证悬停提示不会截获原任务鼠标事件的说明。".repeat(40));
+    let t = start_tip_test("note-tip-avoids-task", doc_with(&[json!({
+        "title":title, "start":today, "notes":notes,
+    })], json!({"calendar":{"view":"list","countdownFestival":false}})));
+    t.w.window().set_size(slint::LogicalSize::new(360.0, 280.0));
+    tip_advance(200);
+    let size = t.w.root_element().size();
+    assert_eq!((size.width, size.height), (360.0, 280.0));
+    let item = ElementHandle::find_by_accessible_label(&t.w, title)
+        .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem))
+        .expect("the task row in the short window");
+    let center = t.at(&item, item.size().width / 2.0, item.size().height / 2.0);
+    assert!((0.0..360.0).contains(&center.x) && (0.0..280.0).contains(&center.y), "the test task is visible: {center:?}");
+    hover_tip(&t, &item);
+    let tip = t.w.global::<fluentcal_app::Tip>();
+    assert_eq!(tip.get_notes().row_count(), 1);
+    // A tall note must be clipped to the space beside its anchor. StyledText keeps
+    // its full layout height, so only its intersection with the viewport is visible
+    // and eligible for pointer events.
+    let moved = LogicalPosition::new(center.x + 1.0, center.y);
+    let viewport = ElementHandle::find_by_element_id(&t.w, "TipLayer::notes-viewport")
+        .next().expect("the visible tooltip's notes viewport");
+    let vp = viewport.absolute_position();
+    let vs = viewport.size();
+    assert!(vs.width > 0.0 && vs.height > 0.0, "some rich note content remains visible in the short window");
+    let paragraphs = viewport.query_descendants().match_type_name("StyledText").find_all();
+    assert!(!paragraphs.is_empty(), "the tooltip still renders rich text");
+    for position in [center, moved] {
+        assert!(!paragraphs.iter().any(|e| {
+            let p = e.absolute_position();
+            let s = e.size();
+            position.x >= p.x.max(vp.x) && position.x < (p.x + s.width).min(vp.x + vs.width)
+                && position.y >= p.y.max(vp.y) && position.y < (p.y + s.height).min(vp.y + vs.height)
+        }), "visible rich text must not cover the original task: {position:?}");
+    }
+    let token = tip.get_token();
+    let before = with(|a| (a.store.data_gen(), a.store.snapshot()["tasks"].clone())).unwrap();
+    t.ev(WindowEvent::PointerMoved { position: moved });
+    tip_advance(0);
+    assert!(tip.get_shown() && !tip.get_pending(), "moving one pixel must not hide and restart the tooltip");
+    assert_eq!(tip.get_token(), token, "the original task keeps the same hover");
+    tip_advance(100);
+    assert!(tip.get_shown() && !tip.get_pending());
+    assert_eq!(tip.get_token(), token, "the tooltip must not flicker back with a fresh hover");
+    assert_eq!(with(|a| (a.store.data_gen(), a.store.snapshot()["tasks"].clone())).unwrap(), before);
+
+    // The tooltip leaves the task available for its normal double-click action.
+    assert!(with(|a| a.editor.is_none()).unwrap());
+    for click in 0..2 {
+        t.ev(WindowEvent::PointerPressed { position: moved, button: PointerEventButton::Left });
+        tip_advance(40);
+        if click == 0 {
+            assert!(!tip.get_shown(), "the task receives the first press and hides its tooltip");
+        }
+        t.ev(WindowEvent::PointerReleased { position: moved, button: PointerEventButton::Left });
+        tip_advance(40);
+    }
+    let editor = with(|a| a.editor_window()).flatten().expect("double-click reaches the task and opens its editor");
+    assert_eq!(editor.get_title_text(), title);
+    assert_eq!(with(|a| (a.store.data_gen(), a.store.snapshot()["tasks"].clone())).unwrap(), before, "opening the task does not edit its notes");
+}
+
+#[test]
+fn task_note_tooltip_switches_to_adjacent_task_without_an_extra_move() {
+    let today = fluentcal_core::date::today();
+    let titles: Vec<_> = (0..8).map(|i| format!("邻近 **任务{i}**")).collect();
+    let tasks: Vec<_> = titles.iter().map(|title| json!({
+        "title":title, "start":today, "notes":task_note_tip_source(),
+    })).collect();
+    let t = start_tip_test("note-tip-adjacent", doc_with(&tasks, json!({
+        "calendar":{"view":"list","countdownFestival":false},
+    })));
+    t.w.window().set_size(slint::LogicalSize::new(360.0, 360.0));
+    tip_advance(200);
+    let list = ElementHandle::find_by_element_id(&t.w, "AgendaList::flick").next().expect("the list viewport");
+    let lp = list.absolute_position();
+    let ls = list.size();
+    let mut items: Vec<_> = titles.iter().filter_map(|title| {
+        let e = ElementHandle::find_by_accessible_label(&t.w, title)
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem))?;
+        let p = e.absolute_position();
+        let s = e.size();
+        (p.y >= lp.y && p.y + s.height <= lp.y + ls.height).then(|| (title.clone(), e))
+    }).collect();
+    items.sort_by(|a, b| a.1.absolute_position().y.total_cmp(&b.1.absolute_position().y));
+    assert!(items.len() >= 3, "the viewport has enough nearby tasks to overlap rich note content");
+    let (anchor_title, anchor) = items.last().unwrap();
+    hover_tip(&t, anchor);
+    assert_task_note_tip(&t, anchor_title, 0);
+    let tip = t.w.global::<fluentcal_app::Tip>();
+    let previous = tip.get_token();
+    let before = with(|a| (a.store.data_gen(), a.store.snapshot()["tasks"].clone())).unwrap();
+    let viewport = ElementHandle::find_by_element_id(&t.w, "TipLayer::notes-viewport")
+        .next().expect("the lower task's visible notes viewport");
+    let vp = viewport.absolute_position();
+    let vs = viewport.size();
+    let paragraphs = viewport.query_descendants().match_type_name("StyledText").find_all();
+    let mut covered_target = None;
+    'target: for (title, item) in items.iter().take(items.len() - 1) {
+        let p = item.absolute_position();
+        let s = item.size();
+        for paragraph in &paragraphs {
+            let pp = paragraph.absolute_position();
+            let ps = paragraph.size();
+            // Keep off the task's checkbox and row edges while intersecting both
+            // the rich paragraph and its clipping viewport.
+            let left = (p.x + 32.0).max(vp.x).max(pp.x);
+            let right = (p.x + s.width - 4.0).min(vp.x + vs.width).min(pp.x + ps.width);
+            let top = (p.y + 3.0).max(vp.y).max(pp.y);
+            let bottom = (p.y + s.height - 3.0).min(vp.y + vs.height).min(pp.y + ps.height);
+            if right - left > 2.0 && bottom - top > 2.0 {
+                covered_target = Some((title.clone(), LogicalPosition::new((left + right) / 2.0, (top + bottom) / 2.0)));
+                break 'target;
+            }
+        }
+    }
+    let (target_title, target_position) = covered_target.expect("another task lies beneath visible StyledText, not just the tooltip's title or ellipsis");
+    let contains = |e: &ElementHandle, position: LogicalPosition| {
+        let p = e.absolute_position();
+        let s = e.size();
+        position.x >= p.x && position.x < p.x + s.width && position.y >= p.y && position.y < p.y + s.height
+    };
+    assert!(contains(&viewport, target_position) && paragraphs.iter().any(|p| contains(p, target_position)), "the next pointer event hits visible rich text over another task");
+
+    // Do not first move outside the tooltip or send a second move to repair hover.
+    // The same event must dismiss the old tooltip and enter the covered task.
+    t.ev(WindowEvent::PointerMoved { position: target_position });
+    tip_advance(30);
+    assert!(tip.get_shown() && !tip.get_pending(), "one move switches a warm tooltip to the adjacent task");
+    assert!(tip.get_token() > previous);
+    assert_task_note_tip(&t, &target_title, 0);
+
+    // Click at that same position without another PointerMoved event.
+    for click in 0..2 {
+        t.ev(WindowEvent::PointerPressed { position: target_position, button: PointerEventButton::Left });
+        tip_advance(40);
+        if click == 0 {
+            assert!(!tip.get_shown(), "the first press reaches the newly hovered task");
+        }
+        t.ev(WindowEvent::PointerReleased { position: target_position, button: PointerEventButton::Left });
+        tip_advance(40);
+    }
+    let editor = with(|a| a.editor_window()).flatten().expect("the adjacent task receives both clicks");
+    assert_eq!(editor.get_title_text(), target_title, "the task under the new pointer position opens");
+    assert_eq!(with(|a| (a.store.data_gen(), a.store.snapshot()["tasks"].clone())).unwrap(), before);
+}
+
+#[test]
+fn task_note_tooltip_completed_undated_side_and_list() {
+    let today = fluentcal_core::date::today();
+    let title = "每月 **标题**";
+    let mut doc = doc_with(&[json!({
+        "id":"monthly", "title":title, "start":fluentcal_core::date::start_of_month(&today),
+        "flex":"month", "notes":task_note_tip_source(),
+    })], json!({"calendar":{"view":"month","listRange":"all","countdownFestival":false},"tasks":{"showCompleted":true}}));
+    doc["tasks"]["monthly"]["flexDone"] = json!({(&today[..7]): today});
+    let t = start_tip_test("note-tip-undated", doc);
+    t.click("展开待办栏（不定日待办）");
+    tip_advance(200);
+    let label = format!("{title}，已完成");
+    // The same completion also has a calendar chip. The side column is left of it.
+    let side = ElementHandle::find_by_accessible_label(&t.w, &label)
+        .filter(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem))
+        .min_by(|a, b| a.absolute_position().x.total_cmp(&b.absolute_position().x))
+        .expect("completed monthly item in the side column");
+    hover_tip(&t, &side);
+    assert_task_note_tip(&t, title, 0);
+    let text = t.w.global::<fluentcal_app::Tip>().get_text();
+    assert!(text.contains("每月一次（不定日）") && text.contains("完成于"), "side metadata survives rich notes: {text}");
+
+    with(|a| a.desk_set_view("list")).unwrap();
+    tip_advance(200);
+    t.click("跳到本月待办（不定日）");
+    tip_advance(200);
+    // The monthly slot comes before the dated record of its completion.
+    let item = ElementHandle::find_by_accessible_label(&t.w, &label)
+        .filter(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem))
+        .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+        .expect("completed monthly slot in the list");
+    hover_tip(&t, &item);
+    assert_task_note_tip(&t, title, 0);
+    assert!(t.w.global::<fluentcal_app::Tip>().get_text().contains("完成于"), "completion metadata does not replace the title and notes");
+}
+
+#[test]
+fn task_note_tooltip_day_list_uses_popup_layer() {
+    let today = fluentcal_core::date::today();
+    let title = "弹层 **标题**";
+    let mut tasks: Vec<_> = (0..7).map(|i| json!({"title":format!("普通事项{i}"),"start":today})).collect();
+    tasks.push(json!({"title":title,"start":today,"notes":task_note_tip_source()}));
+    let t = start_tip_test("note-tip-day-list", doc_with(&tasks, json!({"calendar":{"view":"month","countdownFestival":false}})));
+    t.click(&t.find_prefix("还有 ").accessible_label().unwrap());
+    tip_advance(200);
+    assert!(t.w.get_any_popup());
+    assert_eq!(t.w.get_day_list_chips().row_count(), 8);
+    let item = ElementHandle::find_by_accessible_label(&t.w, title)
+        .filter(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Groupbox))
+        .find(|e| e.size().width > 200.0)
+        .expect("the day-list item inside the 280-pixel popup");
+    hover_tip(&t, &item);
+    assert_task_note_tip(&t, title, 1);
+}
+
+#[test]
+fn task_note_tooltip_gantt_bar_and_milestone() {
+    let today = fluentcal_core::date::today();
+    let titles = ["甘特 **标题**", "里程碑 **标题**"];
+    let t = start_tip_test("note-tip-gantt", doc_with(&[
+        json!({"title":titles[0],"start":today,"end":fluentcal_core::date::add_days(&today, 2),"notes":task_note_tip_source()}),
+        json!({"title":titles[1],"start":fluentcal_core::date::add_days(&today, 1),"milestone":true,"notes":task_note_tip_source()}),
+    ], json!({"calendar":{"view":"gantt","countdownFestival":false}})));
+    for title in titles {
+        let bar = ElementHandle::find_by_accessible_label(&t.w, title)
+            .find(|e| e.accessible_description().is_some_and(|d| d.starts_with(title)))
+            .expect("the chart item rather than its matching task-table row");
+        hover_tip(&t, &bar);
+        assert_task_note_tip(&t, title, 0);
+    }
+}
+
+#[test]
 fn locate_search_target_keeps_list_and_reveals_only_that_task() {
     let mut doc = doc_with(&[
         json!({"id":"target","title":"跨月目标","start":"2024-10-30","end":"2024-11-03","done":true,"groupId":"a"}),
@@ -197,6 +531,7 @@ impl T {
     }
 
     fn ev(&self, e: WindowEvent) {
+        fluentcal_app::desk::prepare_tooltip_event(&self.w, &e);
         self.w.window().dispatch_event(e);
     }
 
@@ -688,26 +1023,35 @@ fn grid_by_keyboard() {
 /// Locate feedback remains readable for three seconds; toast text survives its fade.
 #[test]
 fn flash_and_toast_animations() {
-    let t = start("anims", Some(doc_with(&[], json!({}))));
+    let t = start_on("anims", Some(doc_with(&[], json!({}))), Box::new(TestingBackend::new(
+        TestingBackendOptions { mock_time: true, threading: false, ..Default::default() }
+    )));
+    // The fade is shorter than OS scheduling delays under the parallel suite. Drive the
+    // real timers and animation properties with the test backend's clock instead.
+    let advance = |ms: u64| {
+        for _ in 0..ms / 10 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        }
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::ZERO);
+    };
+    advance(200);
     let today = t.today();
     with(|a| a.desk_flash(&today)).unwrap();
-    wait(500);
+    advance(500);
     let w1 = with(|a| a.desk.window.get_flash_date().to_string()).unwrap();
     assert_eq!(w1, today, "still flashing at 0.5 s");
-    wait(1200);
+    advance(1200);
     assert_eq!(with(|a| a.desk.window.get_flash_date().to_string()).unwrap(), today, "still visible after 1.6 s");
-    wait(1500);
+    advance(1500);
     assert_eq!(with(|a| a.desk.window.get_flash_date().to_string()).unwrap(), "", "over after 3 s");
     // The toast: text set, then cleared; the visible text stays until it has faded.
     with(|a| a.notify("测试提示", false)).unwrap();
-    settle();
+    advance(250);
     assert!(t.has("测试提示"));
     with(|a| a.desk_close_toast()).unwrap();
-    // Look before sleeping: the fade lasts 187 ms, and a 30 ms sleep here sometimes took longer
-    // than that while the other tests were running.
-    wait(0);
+    advance(30);
     assert!(t.has("测试提示"), "the text stays while the toast fades");
-    wait(400);
+    advance(400);
     assert!(!t.has("测试提示"), "gone after the fade");
 }
 

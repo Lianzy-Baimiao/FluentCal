@@ -30,7 +30,7 @@ pub(crate) const SUBPIXEL_BIN_COUNT: i32 = 4;
 
 /// Cache key includes blob id, font index, pixel size, glyph id, a hash of normalized
 /// variation coordinates (so different variable font instances produce distinct cache
-/// entries) and the horizontal sub-pixel bin.
+/// entries), the horizontal sub-pixel bin, and synthetic italic angle.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct GlyphCacheKey {
     /// Font blob id.
@@ -47,6 +47,8 @@ struct GlyphCacheKey {
     subpixel_bin: u8,
     /// FluentCal patch: coverage correction class (see `coverage_class`).
     coverage: u8,
+    /// FluentCal patch: bits of the synthetic italic angle, separate from upright glyphs.
+    synthetic_italic: u32,
 }
 
 /// FluentCal patch: text colour luminance class for the coverage correction, 0..=8.
@@ -129,6 +131,8 @@ pub struct VectorFont {
     normalized_coords: Vec<i16>,
     /// Hash of normalized_coords for use in the glyph cache key.
     coords_hash: u64,
+    /// FluentCal patch: faux italic angle in degrees, supplied by fontique.
+    synthetic_italic: f32,
 }
 
 fn hash_coords(coords: &[i16]) -> u64 {
@@ -154,6 +158,7 @@ impl VectorFont {
         pixel_size: PhysicalLength,
     ) -> Self {
         Self::new_from_blob_and_index(font.blob, font.index, swash_key, swash_offset, pixel_size)
+            .with_synthetic_italic(font.synthesis.skew())
     }
 
     pub fn new_from_blob_and_index(
@@ -212,7 +217,15 @@ impl VectorFont {
             cap_height: (cap_height.cast() * scale).cast(),
             normalized_coords: normalized_coords.to_vec(),
             coords_hash,
+            synthetic_italic: 0.0,
         }
+    }
+
+    /// FluentCal patch: preserve fontique's faux italic when the selected face has no
+    /// native italic design. A real italic face or variable italic axis needs no skew.
+    pub fn with_synthetic_italic(mut self, angle: Option<f32>) -> Self {
+        self.synthetic_italic = angle.unwrap_or(0.0);
+        self
     }
 
     pub fn render_vector_glyph(
@@ -233,6 +246,7 @@ impl VectorFont {
                 coords_hash: self.coords_hash,
                 subpixel_bin,
                 coverage,
+                synthetic_italic: self.synthetic_italic.to_bits(),
             };
 
             if let Some(entry) = cache.get(&cache_key) {
@@ -252,9 +266,18 @@ impl VectorFont {
                     // WebView2 (crisper and visibly heavier than unhinted ones at 100-150 %).
                     .hint(true)
                     .build();
+                // FluentCal patch: shear the hinted outline, not the finished bitmap, so
+                // sub-pixel positioning and coverage correction keep their existing behavior.
+                let transform = (self.synthetic_italic != 0.0).then(|| {
+                    swash::zeno::Transform::skew(
+                        swash::zeno::Angle::from_degrees(self.synthetic_italic),
+                        swash::zeno::Angle::ZERO,
+                    )
+                });
                 let image = swash::scale::Render::new(&[swash::scale::Source::Outline])
                     .format(swash::zeno::Format::Alpha)
                     .offset(swash::zeno::Vector::new(subpixel_offset_x, 0.0))
+                    .transform(transform)
                     .render(&mut scaler, glyph_id.get())?;
 
                 let placement = image.placement;
@@ -366,5 +389,71 @@ impl super::GlyphRenderer for VectorFont {
 
     fn scale_delta(&self) -> super::Fixed<u16, 8> {
         super::Fixed::from_integer(1)
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use alloc::boxed::Box;
+
+    #[test]
+    fn faux_italic_changes_outlines_without_polluting_upright_cache() {
+        use i_slint_core::platform::{Platform, PlatformError, WindowAdapter};
+
+        struct GlyphPlatform;
+        impl Platform for GlyphPlatform {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+                unreachable!("glyph rasterization does not create a window")
+            }
+        }
+
+        // Segoe UI ships with Windows. Use its regular face so fontique must synthesize
+        // the requested italic, as it does for FluentCal's Variable Text and CJK faces.
+        let windows_dir = std::env::var_os("WINDIR").expect("Windows directory");
+        let font_path = std::path::Path::new(&windows_dir).join("Fonts").join("segoeui.ttf");
+        let blob: fontique::Blob<u8> = std::fs::read(font_path).expect("Segoe UI font").into();
+        let info = fontique::FontInfo::from_source(
+            fontique::SourceInfo::new(fontique::SourceId::new(), fontique::SourceKind::Memory(blob.clone())),
+            0,
+        ).unwrap();
+        let synthesis = info.synthesis(info.width(), fontique::FontStyle::Italic, info.weight());
+        assert!(synthesis.skew().is_some(), "regular font requires faux italic");
+        let face = swash::FontRef::from_index(blob.data(), 0).unwrap();
+        let glyph_id = NonZeroU16::new(face.charmap().map('H')).unwrap();
+        let make_font = || VectorFont::new_from_blob_and_index(
+            blob.clone(), 0, face.key, face.offset, PhysicalLength::new(32),
+        );
+        let plain = make_font();
+        let italic = make_font().with_synthetic_italic(synthesis.skew());
+        let context = i_slint_core::SlintContext::new(Box::new(GlyphPlatform));
+
+        let upright = plain.render_vector_glyph(glyph_id, 0, 0, &context).unwrap();
+        let slanted = italic.render_vector_glyph(glyph_id, 0, 0, &context).unwrap();
+        assert_ne!(upright.alpha_map, slanted.alpha_map, "italic must change the rasterized glyph");
+        assert!(slanted.width > upright.width, "inclined ink extends beyond the upright H");
+
+        let band_center = |start: usize, end: usize| {
+            let width = slanted.width.get() as usize;
+            let (mut weighted_x, mut weight) = (0.0, 0.0);
+            for y in start..end {
+                for x in 0..width {
+                    let alpha = slanted.alpha_map[y * width + x] as f64;
+                    weighted_x += x as f64 * alpha;
+                    weight += alpha;
+                }
+            }
+            weighted_x / weight
+        };
+        let height = slanted.height.get() as usize;
+        assert!(band_center(0, height / 3) > band_center(height * 2 / 3, height) + 1.0,
+            "positive italic must lean right above the baseline");
+
+        let upright_again = plain.render_vector_glyph(glyph_id, 0, 0, &context).unwrap();
+        assert_eq!(upright.alpha_map, upright_again.alpha_map);
+        assert_eq!(upright.width, upright_again.width);
+        assert_eq!(upright.glyph_origin_x, upright_again.glyph_origin_x);
+        let italic_again = italic.render_vector_glyph(glyph_id, 0, 0, &context).unwrap();
+        assert_eq!(slanted.alpha_map, italic_again.alpha_map);
     }
 }

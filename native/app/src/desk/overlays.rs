@@ -175,7 +175,7 @@ pub fn search(doc: &Doc, o: &SearchOptions, today: &str, t: &Tokens) -> (ModelRc
             .map(|h| SearchHitData {
                 task_id: h.task.id.clone().into(),
                 date: h.date.clone().into(),
-                title: h.task.title.clone().into(),
+                title: super::vm::single_line_title(&h.task.title).into(),
                 done: h.task.done,
                 color: color(task_color(h.task.color.as_deref(), t).bar),
                 when: if h.task.repeat.is_some() { format!("{}（重复）", format_friendly(&h.date, today)) } else { format_range(&h.task.start, &h.task.end, today) }.into(),

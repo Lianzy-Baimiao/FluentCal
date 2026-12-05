@@ -74,10 +74,26 @@ fn web_assets() {
     std::fs::write(path, out).unwrap();
 }
 
-/// Icon, manifest and version info for the program (res/app.rc), compiled with windres from
-/// the GNU toolchain (llvm-mingw). Linked into the binaries only, not the library or tests.
+/// Icon, manifest and version info for the program (res/app.rc), compiled with the Windows
+/// SDK's rc.exe for MSVC or windres for GNU. Linked into binaries, not the library or tests.
 fn resources() {
     println!("cargo:rerun-if-changed=res");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("app.res");
+        let compiled = std::process::Command::new("rc.exe")
+            .current_dir("res")
+            .args(["/nologo", "/fo"])
+            .arg(&out)
+            .arg("app.rc")
+            .status()
+            .is_ok_and(|s| s.success());
+        if compiled {
+            println!("cargo:rustc-link-arg-bins={}", out.display());
+            // app.rc already embeds the application's DPI-aware manifest.
+            println!("cargo:rustc-link-arg-bins=/MANIFEST:NO");
+            return;
+        }
+    }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("app-res.o");
     let ok = ["windres", "llvm-windres"].iter().any(|tool| {
         std::process::Command::new(tool)
@@ -90,6 +106,6 @@ fn resources() {
     if ok {
         println!("cargo:rustc-link-arg-bins={}", out.display());
     } else {
-        println!("cargo:warning=windres not found: fluentcal.exe is built without icon and manifest");
+        println!("cargo:warning=Windows resource compiler not found: fluentcal.exe is built without icon and manifest");
     }
 }

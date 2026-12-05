@@ -3,6 +3,7 @@
 
 use fluentcal_core::i18n::{tr, trf};
 
+use crate::desk::vm::single_line_title;
 use crate::theme::color;
 use crate::{GBar, GCell, GLink, GRow, GStripe, GSummary};
 use fluentcal_core::date::{add_days, diff_days, format_range, parts};
@@ -144,7 +145,7 @@ fn row(r: &Row, t: &Tokens, ungrouped_collapsed: bool) -> GRow {
                 kind: "task".into(),
                 key: r.key().into(),
                 id: task.id.clone().into(),
-                name: task.title.clone().into(),
+                name: single_line_title(&task.title).into(),
                 color: color(c.bar),
                 check_ring: color(c.bar.with_alpha(1.0).mix(0.7, t.text_secondary).with_alpha(c.bar.a)),
                 meta: dates.into(),
@@ -176,13 +177,15 @@ fn bars_of(doc: &Doc, task: &Task, row: usize, range: &(String, String), dw: f64
     } else {
         vec![(task.start.clone(), task.start.clone(), task.end.clone(), task.done)]
     };
-    let deps: Vec<String> = task.deps().iter().filter_map(|id| doc.tasks.get(id).map(|d| d.title.clone())).collect();
+    let title = single_line_title(&task.title);
+    let title_width = char_w(&title);
+    let deps: Vec<String> = task.deps().iter().filter_map(|id| doc.tasks.get(id).map(|d| single_line_title(&d.title))).collect();
     for (date, start, end, done) in occ {
         let x = diff_days(&range.0, &start) as f64 * dw;
         let w = (diff_days(&start, &end) + 1) as f64 * dw;
         let progress = if done { 100.0 } else if rep { 0.0 } else { task.progress };
         let status = if task.is_milestone() { tr("里程碑").to_owned() } else if flex { fluentcal_core::flex::describe(task).to_owned() } else if rep { tr("重复任务（双击编辑整个系列）").to_owned() } else { trf("进度 {0}%", &[format!("{}", progress)]) };
-        let mut tip = vec![task.title.clone(), trf("{0} · {1} 天", &[format!("{}", format_range(&start, &end, today)), format!("{}", diff_days(&start, &end) + 1)]), status];
+        let mut tip = vec![title.clone(), trf("{0} · {1} 天", &[format!("{}", format_range(&start, &end, today)), format!("{}", diff_days(&start, &end) + 1)]), status];
         if !deps.is_empty() {
             tip.push(trf("前置：{0}", &[format!("{}", deps.join("、"))]));
         }
@@ -198,13 +201,14 @@ fn bars_of(doc: &Doc, task: &Task, row: usize, range: &(String, String), dw: f64
                 done,
                 rep,
                 milestone: task.is_milestone(),
-                title: task.title.clone().into(),
-                inside: !task.is_milestone() && char_w(&task.title) + 14.0 <= w,
+                title: title.as_str().into(),
+                inside: !task.is_milestone() && title_width + 14.0 <= w,
                 bar: color(c.bar),
                 on_bar: color(c.on_bar),
                 text: color(c.text),
                 rep_outline: color(c.bar.with_alpha(1.0).mix(0.6, t.text_primary).with_alpha(c.bar.a)),
                 tip: tip.join("\n").into(),
+                tip_notes: task.notes.as_deref().unwrap_or_default().into(),
             },
             start,
             end,

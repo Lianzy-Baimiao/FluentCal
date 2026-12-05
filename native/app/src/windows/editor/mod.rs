@@ -23,6 +23,7 @@ use std::rc::Rc;
 pub struct EditorWin {
     pub window: EditorWindow,
     pub editor: Editor,
+    notes_history: host::NotesHistory,
 }
 
 /// Lunar text and 休/班 for the date pickers (EditorApp lunarOf / markerOf).
@@ -73,7 +74,7 @@ impl App {
         });
         host::push(&window, &editor, &self.doc, &today, &self.tokens, true);
         window.invoke_focus_title();
-        self.editor = Some(EditorWin { window, editor });
+        self.editor = Some(EditorWin { window, editor, notes_history: host::NotesHistory::default() });
     }
 
     pub fn editor_msg(&mut self, m: Msg) {
@@ -83,7 +84,7 @@ impl App {
         }
         let today = self.today();
         let Some(ed) = self.editor.as_mut() else { return };
-        let fx = host::handle(&ed.window, &mut ed.editor, &self.doc, m, &today, now_ms());
+        let fx = host::handle(&ed.window, &mut ed.editor, &mut ed.notes_history, &self.doc, m, &today, now_ms());
         self.editor_effect(fx);
     }
 
@@ -96,7 +97,10 @@ impl App {
             return self.editor_close();
         }
         let today = self.today();
-        if let Some(ed) = &self.editor {
+        if let Some(ed) = &mut self.editor {
+            if fx.reloaded {
+                ed.notes_history = host::NotesHistory::default();
+            }
             host::push(&ed.window, &ed.editor, &self.doc, &today, &self.tokens, fx.reloaded);
             host::show(&ed.window, &fx);
         }
@@ -137,7 +141,7 @@ impl App {
 /// (examples/snapshot.rs) opens a payload and plays clicks in it.
 pub struct Offline {
     pub window: EditorWindow,
-    _state: Rc<RefCell<(Editor, Doc)>>,
+    _state: Rc<RefCell<(Editor, Doc, host::NotesHistory)>>,
 }
 
 impl Offline {
@@ -147,14 +151,17 @@ impl Offline {
         editor.load(&doc, p, today, now_ms());
         host::push(&window, &editor, &doc, today, &tokens, true);
         window.invoke_focus_title();
-        let state = Rc::new(RefCell::new((editor, doc)));
+        let state = Rc::new(RefCell::new((editor, doc, host::NotesHistory::default())));
         let (st, w, day) = (state.clone(), window.as_weak(), today.to_owned());
         host::wire(
             &window,
             Rc::new(move |m| {
                 let (Some(w), Ok(mut s)) = (w.upgrade(), st.try_borrow_mut()) else { return };
-                let (ed, doc) = &mut *s;
-                let fx = host::handle(&w, ed, doc, m, &day, now_ms());
+                let (ed, doc, history) = &mut *s;
+                let fx = host::handle(&w, ed, history, doc, m, &day, now_ms());
+                if fx.reloaded {
+                    *history = host::NotesHistory::default();
+                }
                 apply_local(doc, &fx.edit);
                 host::push(&w, ed, doc, &day, &tokens, fx.reloaded);
                 host::show(&w, &fx);

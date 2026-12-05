@@ -120,8 +120,56 @@ pub struct Desk {
     pub gantt: gantt::GanttUi,
 }
 
+fn install_note_tooltips(window: &DeskWindow) {
+    use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+
+    window.global::<crate::Tip>().on_parse_notes(|source| {
+        // Parse on hover, keeping ChipData's equality and in-place updates stable. More
+        // than 32 rows already exceed the tooltip's 240px viewport and show an ellipsis.
+        let rows: Vec<_> = crate::notes::rows(&source).into_iter().take(32).collect();
+        slint::ModelRc::new(slint::VecModel::from(rows))
+    });
+
+    let weak = window.as_weak();
+    window.window().on_winit_window_event(move |native, event| {
+        if let Some(window) = weak.upgrade() {
+            match event {
+                WindowEvent::CursorMoved { position, .. } => {
+                    let scale = native.scale_factor();
+                    prepare_tooltip_event(&window, &slint::platform::WindowEvent::PointerMoved {
+                        position: slint::LogicalPosition::new(position.x as f32 / scale, position.y as f32 / scale),
+                    });
+                }
+                WindowEvent::CursorLeft { .. } | WindowEvent::MouseInput { state: slint::winit_030::winit::event::ElementState::Pressed, .. } => window.global::<crate::Tip>().invoke_hide(),
+                _ => {}
+            }
+        }
+        EventResult::Propagate
+    });
+}
+
+/// Dismiss before hit testing: rich text in the old tooltip must not intercept the first
+/// move or click on another task. Headless event drivers use the same pre-processing as
+/// the live winit window, whose event filter runs before Slint's item dispatch.
+pub fn prepare_tooltip_event(window: &DeskWindow, event: &slint::platform::WindowEvent) {
+    use slint::platform::WindowEvent;
+    let tip = window.global::<crate::Tip>();
+    match event {
+        WindowEvent::PointerMoved { position } if tip.get_pending() || tip.get_shown() => {
+            if position.x < tip.get_ax() || position.x >= tip.get_ax() + tip.get_aw()
+                || position.y < tip.get_ay() || position.y >= tip.get_ay() + tip.get_ah()
+            {
+                tip.invoke_hide();
+            }
+        }
+        WindowEvent::PointerPressed { .. } | WindowEvent::PointerExited => tip.invoke_hide(),
+        _ => {}
+    }
+}
+
 impl Desk {
     pub fn new(window: DeskWindow, doc: Doc, today: String, tokens: Tokens) -> Desk {
+        install_note_tooltips(&window);
         let ui = DeskUi::new(&doc, &today);
         let gantt = gantt::GanttUi { center: Some((today.clone(), 0.3)), ..Default::default() };
         Desk { window, doc, ui, today, tokens, room: None, gantt }

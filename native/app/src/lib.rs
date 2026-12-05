@@ -11,6 +11,7 @@ pub mod gallery;
 pub mod group_delete;
 pub mod i18n;
 pub mod mcpcmd;
+pub(crate) mod notes;
 pub mod platform;
 pub mod reminders;
 pub mod shadow;

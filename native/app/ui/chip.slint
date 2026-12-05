@@ -30,6 +30,7 @@ export struct ChipData {
     bar-hover: color,
     check-ring: color,
     tip: string,
+    tip-notes: string,
     // One day of a series with an end (GitHub #12): tinted, joined to the day before / after.
     linked: bool,
     join-left: bool,
@@ -147,7 +148,7 @@ export component TaskChip inherits Rectangle {
     ta := TouchArea {
         changed has-hover => {
             if self.has-hover {
-                root.tip-token = Tip.enter-on(root.tip-layer, chip.tip, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
+                root.tip-token = Tip.enter-notes-on(root.tip-layer, chip.tip, chip.tip-notes, root.absolute-position.x, root.absolute-position.y, root.width, root.height, false);
             } else {
                 Tip.leave(root.tip-token);
             }

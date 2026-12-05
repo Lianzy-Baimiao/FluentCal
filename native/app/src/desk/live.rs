@@ -46,6 +46,7 @@ pub struct DeskLive {
 
 impl DeskLive {
     pub fn new(window: DeskWindow, ui: DeskUi) -> DeskLive {
+        super::install_note_tooltips(&window);
         DeskLive { window, ui, room: None, drag: None, side_drag: None, toast_timer: Default::default(), flash_timer: Default::default(), flash_stop_timer: Default::default(), scale: 0.0, gantt: Default::default(), popups: Default::default() }
     }
 }

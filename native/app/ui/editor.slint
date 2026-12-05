@@ -11,7 +11,8 @@ import { TextBox, NumberBox, Select, SelectOption, DatePicker, TimePicker, Fluen
 import { ColorSwatches } from "menu.slint";
 import { DialogFooter } from "dialog.slint";
 import { Card, Row, TopRow, DayButton, DepTagView } from "editor_parts.slint";
-import { Palette as WidgetPalette, TextEdit } from "std-widgets.slint";
+import { Palette as WidgetPalette } from "std-widgets.slint";
+import { NotesEditor, NoteRow } from "notes.slint";
 
 export struct DepTag { id: string, title: string, dot: color }
 
@@ -73,6 +74,19 @@ export component EditorWindow inherits Window {
     in property <bool> title-error;
     in-out property <string> title-text;
     in-out property <string> notes-text;
+    in property <[NoteRow]> notes-rows;
+    in-out property <bool> notes-preview;
+    in property <bool> notes-limit;
+    in property <bool> notes-can-undo;
+    in property <bool> notes-can-redo;
+    out property <int> notes-anchor: notes-box.selection-anchor;
+    out property <int> notes-cursor: notes-box.selection-cursor;
+    callback format-notes(string, int, int);
+    callback toggle-note(int);
+    callback open-note-link(string);
+    callback notes-history(bool);
+    public function select-notes(anchor: int, cursor: int) { notes-box.select-range(anchor, cursor); }
+    public function restore-notes-selection(anchor: int, cursor: int) { notes-box.restore-selection(anchor, cursor); }
     in property <EditorData> data;
     in property <[SelectOption]> freqs;
     in property <[RadioOption]> month-modes;
@@ -522,16 +536,19 @@ export component EditorWindow inherits Window {
                         Card {
                             pad-y: 12px;
                             pad-x: 12px;
-    TextEdit {
-                                height: 174px;
+                            notes-box := NotesEditor {
                                 horizontal-stretch: 1;
-                                font-family: Theme.font-ui;
-                                font-size: 14px;
                                 text <=> root.notes-text;
-                                wrap: word-wrap;
-                                placeholder-text: @tr("备注");
-                                accessible-label: @tr("备注");
+                                rows: root.notes-rows;
+                                preview <=> root.notes-preview;
+                                limit-reached: root.notes-limit;
+                                can-undo: root.notes-can-undo;
+                                can-redo: root.notes-can-redo;
                                 edited(t) => { root.edit("notes", t); }
+                                format(action, a, b) => { root.format-notes(action, a, b); }
+                                toggle(offset) => { root.toggle-note(offset); }
+                                open-link(url) => { root.open-note-link(url); }
+                                history(redo) => { root.notes-history(redo); }
                             }
                         }
                     }

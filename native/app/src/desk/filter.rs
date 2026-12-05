@@ -112,7 +112,7 @@ impl App {
         if f.is_empty() || f.iter().any(|g| g == group.unwrap_or("")) {
             return false;
         }
-        self.notify(&trf("已添加“{0}”（未分组，当前筛选下不显示）", &[title.to_owned()]), false);
+        self.notify(&trf("已添加“{0}”（未分组，当前筛选下不显示）", &[super::vm::single_line_title(title)]), false);
         true
     }
 }

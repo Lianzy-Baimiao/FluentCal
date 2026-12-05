@@ -135,6 +135,15 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
+/// Desktop rows have room for one line. Preserve spacing within each line of a pasted title.
+pub(super) fn single_line_title(title: &str) -> String {
+    const BREAKS: [char; 7] = ['\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
+    if !title.contains(BREAKS) {
+        return title.to_owned();
+    }
+    title.split(BREAKS).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// "2026年10月", the weeks view's range, or "甘特图" ("近期" / "所有" for the screen reader;
 /// the list view shows them as tabs).
 pub fn view_title(doc: &Doc, ui: &DeskUi, today: &str) -> String {
@@ -190,7 +199,7 @@ pub fn countdown_items(doc: &Doc, today: &str) -> ModelRc<CountdownData> {
             .map(|c| CountdownData {
                 task_id: c.task_id.clone().unwrap_or_default().into(),
                 key: c.key.into(),
-                label: if c.task_id.is_none() { tr(&c.label).into() } else { c.label.into() },
+                label: if c.task_id.is_none() { tr(&c.label).into() } else { single_line_title(&c.label).into() },
                 tip: format_friendly(&c.date, today).into(),
                 date: c.date.into(),
                 days: c.days,
@@ -402,9 +411,11 @@ fn list_flex_item(doc: &Doc, task: &Task, slot: &str, today: &str, t: &Tokens) -
     row.due = "".into();
     row.due_kind = "".into();
     row.meta = tr(flex::describe(task)).into();
+    let mut tip = vec![row.chip.title.to_string(), flex::describe(task).to_owned()];
     if let Some(done_day) = done_day {
-        row.chip.tip = trf("完成于 {0}", &[format_friendly(done_day, today)]).into();
+        tip.push(trf("完成于 {0}", &[format_friendly(done_day, today)]));
     }
+    row.chip.tip = tip.join("\n").into();
     row
 }
 
@@ -456,12 +467,9 @@ pub fn side_rows(doc: &Doc, ui: &DeskUi, today: &str, t: &Tokens) -> Vec<crate::
     let item = |zone: &str, task: &Task, slot: &str, done: bool, tag: &str| {
         let occ = Occurrence { task, date: slot.to_owned(), start: today.to_owned(), end: today.to_owned(), done };
         let mut chip = chip_data(doc, &Chip::alone(occ), today, t);
-        let mut tip = vec![task.title.clone(), flex::describe(task).to_owned()];
+        let mut tip = vec![chip.title.to_string(), flex::describe(task).to_owned()];
         if let Some(d) = flex::slot_done(task, slot) {
             tip.push(trf("完成于 {0}", &[format_friendly(d, today)]));
-        }
-        if let Some(n) = task.notes.as_deref().filter(|n| !n.is_empty()) {
-            tip.push(n.chars().take(120).collect());
         }
         chip.tip = tip.join("\n").into();
         crate::SideRowData { kind: "item".into(), zone: zone.into(), chip, tag: tag.into(), ..Default::default() }
@@ -555,7 +563,8 @@ pub fn chip_data(doc: &Doc, ch: &Chip, today: &str, t: &Tokens) -> ChipData {
     let done_day = fluentcal_core::tasks::done_day(task, &ch.occ.date).filter(|_| ch.occ.done && !fluentcal_core::flex::is_flex(task));
     let (pct, fill) = bar_label(ch, today, c.bar_days, c.bar_progress, done_day.filter(|_| c.bar_done));
     let col = task_color(task.color.as_deref(), t);
-    let mut tip = vec![task.title.clone(), format_range(&ch.occ.start, &ch.occ.end, today) + &task.time.as_deref().map_or(String::new(), |tm| format!(" {tm}"))];
+    let title = single_line_title(&task.title);
+    let mut tip = vec![title.clone(), format_range(&ch.occ.start, &ch.occ.end, today) + &task.time.as_deref().map_or(String::new(), |tm| format!(" {tm}"))];
     if let Some(g) = task.group_id.as_deref().and_then(|id| doc.groups.get(id)) {
         tip.push(trf("分组：{0}", &[format!("{}", g.name)]));
     }
@@ -568,15 +577,11 @@ pub fn chip_data(doc: &Doc, ch: &Chip, today: &str, t: &Tokens) -> ChipData {
     if let Some(d) = done_day {
         tip.push(trf("完成于 {0}", &[format_friendly(d, today)]));
     }
-    if let Some(n) = task.notes.as_deref().filter(|n| !n.is_empty()) {
-        let short: String = n.chars().take(120).collect();
-        tip.push(if n.chars().count() > 120 { format!("{short}…") } else { n.to_owned() });
-    }
     ChipData {
         key: ch.key.clone().into(),
         task_id: task.id.clone().into(),
         date: ch.occ.date.clone().into(),
-        title: task.title.clone().into(),
+        title: title.into(),
         time: task.time.clone().unwrap_or_default().into(),
         col: ch.col as i32,
         span: ch.span as i32,
@@ -593,6 +598,7 @@ pub fn chip_data(doc: &Doc, ch: &Chip, today: &str, t: &Tokens) -> ChipData {
         bar_hover: color(col.bar.with_alpha(1.0).mix(0.88, t.text_primary).with_alpha(col.bar.a)),
         check_ring: color(col.bar.with_alpha(1.0).mix(0.7, t.text_secondary).with_alpha(col.bar.a)),
         tip: SharedString::from(tip.join("\n")),
+        tip_notes: task.notes.as_deref().unwrap_or_default().into(),
         linked: ch.linked,
         join_left: ch.join_left,
         join_right: ch.join_right,

@@ -220,7 +220,7 @@ impl App {
         w.global::<crate::Fluent>().set_today(today.as_str().into());
         w.set_done_day(tasks::done_day(t, date).unwrap_or_default().into());
         w.set_done_day_max(today.into());
-        w.set_done_day_title(trf("“{0}”的完成日期", &[t.title.clone()]).into());
+        w.set_done_day_title(trf("“{0}”的完成日期", &[super::vm::single_line_title(&t.title)]).into());
         w.set_done_day_first(self.doc.settings.calendar.week_start as i32);
         self.desk.popups.done_day = Some((task_id.to_owned(), date.to_owned()));
         match self.desk.popups.menu_at.unwrap_or(At::Point(0.0, 0.0)) {
