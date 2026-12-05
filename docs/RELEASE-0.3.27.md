@@ -29,3 +29,7 @@
 | `FluentCal-Desktop-0.3.27.exe` | `61fbf733fb138910bb40d3fc8d66d01ca8337cf311dac807aeeb3ddd3f88b9c1` |
 | `FluentCal_0.3.27_x64-setup.exe` | `17dc79caddcd19ccdd11dd7cf8b0210b581baf8fb1afd98e5bc864c8b2effc3c` |
 | `FluentCal_0.3.27.0_x64.msix`（商店包） | `fb48b0ad3e20d358e4c645287d9d53a23252fa9600d0a120b4a1af2a8704946b` |
+
+## 微软商店
+
+`0.3.27.0` 已于 2026 年 12 月 5 日提交认证，Submission 22（`1152921505702605886`）。程序包状态为 Validated，简体中文、繁体中文和英文新增功能已保存并回读核对。提交后处于预处理阶段，设置为通过认证后立即发布；此时尚未上架。
