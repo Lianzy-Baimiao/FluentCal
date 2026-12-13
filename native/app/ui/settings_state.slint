@@ -65,6 +65,12 @@ export struct SGroup { id: string, name: string, color: string, desc: string, co
 export struct SBackup { name: string, desc: string }
 export struct SUpcoming { key: string, title: string, desc: string }
 export struct SAddress { ip: string, text: string, note: string, url: string }
+export struct SExternal {
+    id: string, name: string, status: string, enabled: bool, busy: bool, review: bool, reauthorize: bool,
+    dav: bool, pending: bool, direction: string, target: string, fixed: bool, interval: string, deletions: bool,
+    conflict: string, duplicate: bool, upload: bool, shared: bool, multi: bool, joined: bool, custom-dav: bool,
+}
+export struct SCalendarDraft { provider: string, label: string, address: string, login: string, secret: string, group: string, notes: bool, reminders: bool, configure-first: bool, google-once: bool }
 
 export global SetState {
     in-out property <string> page: "general";
@@ -75,6 +81,18 @@ export global SetState {
     in property <SReminders> reminders;
     in property <SData> data;
     in property <SSync> sync;
+    in property <[SExternal]> external-accounts;
+    in property <string> upload-seconds;
+    in property <[SelectOption]> external-groups;
+    in property <[SelectOption]> calendar-targets;
+    in property <bool> external-connecting;
+    in property <string> external-error;
+    in property <bool> google-ready;
+    in property <bool> microsoft-ready;
+    in property <string> microsoft-client;
+    callback external-connect(SCalendarDraft);
+    callback calendar-join(string, string, string, string, string);
+    callback calendar-preview(string, string, string, string, bool);
     in property <SWeb> web;
     in property <SMcp> mcp;
     in property <SAbout> about;

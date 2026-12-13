@@ -11,6 +11,8 @@ android/capacitor-cordova-android-plugins/
 *.jks
 *.keystore
 *.dpapi
+client_secret_*.apps.googleusercontent.com*.json
+google-desktop.json
 src-tauri/target/
 src-tauri/gen/
 shots/

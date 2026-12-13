@@ -1,0 +1,321 @@
+import { Glyph } from "icons.slint";
+import { Button, ButtonVariant, ButtonSize } from "controls.slint";
+import { Toggle } from "forms.slint";
+import { Select, TextBox } from "inputs.slint";
+import { SettingsGroup, SettingsCard, InfoBar, Severity } from "cards.slint";
+import { SetState } from "settings_state.slint";
+import { Note, PageMsg } from "settings_data.slint";
+
+export component ExternalPage inherits VerticalLayout {
+    min-width: 0;
+    spacing: 4px;
+    property <string> provider: "qq";
+    property <bool> dav: provider == "qq" || provider == "dav";
+    property <bool> google: provider == "google";
+    property <bool> outlook: provider == "outlook";
+    property <bool> oauth-provider: google || outlook;
+    property <bool> oauth-ready: (google && SetState.google-ready) || (outlook && SetState.microsoft-ready);
+    property <bool> google-once;
+    property <bool> once: oauth-provider && (google-once || !oauth-ready);
+    property <string> login;
+    property <string> connection-name;
+    property <string> group: "*";
+    property <string> endpoint;
+    property <string> password;
+    property <bool> notes;
+    property <bool> reminders;
+    property <bool> configure-first;
+    property <string> editing;
+    property <string> joining;
+    property <string> pair-code;
+    property <string> pair-login;
+    property <string> pair-password;
+    property <string> pair-endpoint;
+    property <bool> cloud-ready: SetState.sync.enabled && SetState.sync.cloud;
+    function join-form(id: string) {
+        root.joining = id;
+        root.pair-code = "";
+        root.pair-login = "";
+        root.pair-password = "";
+        root.pair-endpoint = "";
+    }
+    property <string> direction;
+    property <string> target;
+    property <string> interval;
+    property <bool> deletions;
+    Note { margin: 4px; text: @tr("QQ 和其他 CalDAV 支持双向同步。Google 和 Outlook 仅上传。"); }
+    if SetState.external-error != "": InfoBar { severity: Severity.error; text: SetState.external-error; }
+    SettingsCard {
+        title: @tr("自动上传间隔"); icon: Glyph.clock;
+        description: @tr("按此间隔检查任务改动。有变更才上传，也可以随时点“立即同步”。");
+        Select {
+            width: 180px; value: SetState.upload-seconds;
+            options: [
+                {value: "10", label: @tr("每 10 秒")}, {value: "30", label: @tr("每 30 秒")},
+                {value: "60", label: @tr("每 1 分钟")}, {value: "300", label: @tr("每 5 分钟")},
+            ];
+            selected(value) => { SetState.action-arg("external-interval", value); }
+        }
+    }
+    SettingsCard {
+        title: @tr("多台电脑共用日历"); icon: Glyph.sync;
+        description: root.cloud-ready ? @tr("在原电脑开启多机同步，其他电脑用配对码加入同一本日历。每台电脑单独授权，轮流更新邮箱。")
+            : @tr("要让多台电脑都能更新邮箱，请先在各台电脑开启同一位置的 WebDAV、GitHub 或 Gitee 设备同步。");
+        Button { text: @tr("设备同步设置"); clicked => { SetState.navigate("sync"); } }
+    }
+    if SetState.msg.shown && SetState.external-accounts.length > 0: PageMsg { min-width: 0; }
+    if SetState.external-accounts.length > 0: SettingsGroup {
+        title: @tr("已连接的日历");
+        for account in SetState.external-accounts: VerticalLayout {
+            spacing: 4px;
+            if account.shared: SettingsCard {
+                title: account.name;
+                description: account.status;
+                has-content: account.multi && root.cloud-ready;
+                if account.multi && root.cloud-ready: Button {
+                    text: root.joining == account.id ? @tr("取消") : @tr("在本机开启");
+                    enabled: !SetState.external-connecting && SetState.external-error == "";
+                    clicked => { root.join-form(root.joining == account.id ? "" : account.id); }
+                }
+            }
+            if account.shared && account.multi && root.cloud-ready && root.joining == account.id: VerticalLayout {
+                spacing: 4px;
+                SettingsCard {
+                    title: @tr("日历配对码"); description: @tr("在发起共享的电脑上选择“配对码”，只在自己的设备间传递。");
+                    TextBox { width: 248px; password: true; text <=> root.pair-code; }
+                }
+                if account.dav: SettingsCard {
+                    title: @tr("邮箱或用户名");
+                    TextBox { width: 248px; text <=> root.pair-login; }
+                }
+                if account.dav: SettingsCard {
+                    title: @tr("授权码或应用专用密码");
+                    TextBox { width: 248px; password: true; text <=> root.pair-password; }
+                }
+                if account.custom-dav: SettingsCard {
+                    title: @tr("日历集合地址"); description: @tr("填写与原电脑相同的 HTTPS 日历地址。");
+                    TextBox { width: 248px; text <=> root.pair-endpoint; }
+                }
+                HorizontalLayout {
+                    alignment: end; padding: 8px;
+                    Button {
+                        text: @tr("授权并加入"); variant: ButtonVariant.accent;
+                        enabled: !SetState.external-connecting && root.pair-code != "" && (!account.dav || (root.pair-login != "" && root.pair-password != "")) && (!account.custom-dav || root.pair-endpoint != "");
+                        clicked => {
+                            SetState.calendar-join(account.id, root.pair-code, root.pair-login, root.pair-password, root.pair-endpoint);
+                            root.join-form("");
+                        }
+                    }
+                }
+            }
+            if !account.shared: SettingsCard {
+                title: account.name;
+                description: account.status;
+                if account.dav && account.enabled && !account.multi: Button {
+                    text: @tr("同步方向");
+                    enabled: !account.busy;
+                    variant: account.pending ? ButtonVariant.accent : ButtonVariant.standard;
+                    clicked => {
+                        root.direction = account.direction;
+                        root.target = account.target;
+                        root.interval = account.interval;
+                        root.deletions = account.deletions;
+                        root.editing = root.editing == account.id ? "" : account.id;
+                    }
+                }
+                if account.enabled && account.reauthorize: Button {
+                    text: @tr("重新授权"); variant: ButtonVariant.accent;
+                    enabled: !account.busy && !SetState.external-connecting;
+                    clicked => { SetState.action-arg("external-reauthorize", account.id); }
+                }
+                if account.enabled && !account.pending && !account.reauthorize: Button {
+                    text: account.busy ? @tr("正在同步…") : account.review ? @tr("确认删除") : @tr("立即同步");
+                    enabled: !account.busy;
+                    clicked => { SetState.action-arg("external-sync", account.id); }
+                }
+                Button {
+                    text: account.enabled ? (account.multi ? @tr("暂停本机") : @tr("暂停")) : @tr("恢复同步");
+                    enabled: !account.busy;
+                    clicked => { SetState.action-arg("external-toggle", account.id); }
+                }
+                if !account.multi && account.enabled && !account.pending: Button {
+                    text: @tr("开启多机同步"); enabled: !account.busy && !SetState.external-connecting;
+                    clicked => {
+                        if root.cloud-ready { SetState.action-arg("external-share", account.id); }
+                        else { SetState.navigate("sync"); }
+                    }
+                }
+                if account.multi && !account.joined: Button {
+                    text: @tr("配对码"); enabled: !account.busy;
+                    clicked => { SetState.action-arg("external-code", account.id); }
+                }
+                if account.multi && !account.joined: Button {
+                    text: @tr("结束共享"); enabled: !account.busy;
+                    clicked => { SetState.action-arg("external-stop", account.id); }
+                }
+                if !account.multi || account.joined: Button {
+                    text: account.joined ? @tr("退出共享") : @tr("断开"); variant: ButtonVariant.subtle;
+                    enabled: !account.busy;
+                    clicked => { SetState.action-arg("external-disconnect", account.id); }
+                }
+            }
+            if account.enabled && account.dav && !account.multi && root.editing == account.id: VerticalLayout {
+                spacing: 4px;
+                SettingsCard {
+                    title: @tr("同步方向"); icon: Glyph.sync;
+                    description: @tr("只读取当前连接的日历。重复系列、邀请和无法识别的日程不回写。");
+                    Select {
+                        width: 200px; value: root.direction; enabled: !account.busy;
+                        options: [ {value: "upload", label: @tr("仅上传")}, {value: "download", label: @tr("仅下载")}, {value: "both", label: @tr("双向同步")} ];
+                        selected(value) => { root.direction = value; }
+                    }
+                }
+                if root.direction != "upload": SettingsCard {
+                    title: @tr("新日程下载到"); description: @tr("已有任务保留原分组。限定同步范围时，新日程也放入该分组。");
+                    Select { width: 200px; value: root.target; options: SetState.calendar-targets; enabled: !account.busy && !account.fixed;
+                        selected(value) => { root.target = value; } }
+                }
+                if root.direction != "upload": SettingsCard {
+                    title: @tr("检查邮箱日历");
+                    Select {
+                        width: 200px; value: root.interval; enabled: !account.busy;
+                        options: [ {value: "5", label: @tr("每 5 分钟")}, {value: "15", label: @tr("每 15 分钟")}, {value: "30", label: @tr("每 30 分钟")} ];
+                        selected(value) => { root.interval = value; }
+                    }
+                }
+                if root.direction != "upload": SettingsCard {
+                    title: @tr("同步删除"); description: @tr("关闭时保留另一侧的日程。开启后仍需确认删除。");
+                    Toggle { checked: root.deletions; enabled: !account.busy; toggled(value) => { root.deletions = value; } }
+                }
+                HorizontalLayout {
+                    alignment: end; spacing: 8px; padding: 8px;
+                    Button { text: @tr("取消"); clicked => { root.editing = ""; } }
+                    Button {
+                        text: account.busy ? @tr("正在检查…") : @tr("预览变更"); variant: ButtonVariant.accent;
+                        enabled: !account.busy && SetState.external-error == "";
+                        clicked => { SetState.calendar-preview(account.id, root.direction, root.target, root.interval, root.deletions); }
+                    }
+                }
+            }
+            if account.enabled && account.conflict != "": SettingsCard {
+                title: @tr("处理冲突"); description: account.conflict;
+                if account.upload: Button { text: @tr("保留本机"); enabled: !account.busy; clicked => { SetState.action-arg("external-local", account.id); } }
+                Button { text: @tr("保留邮箱"); enabled: !account.busy; clicked => { SetState.action-arg("external-mailbox", account.id); } }
+                if account.duplicate: Button { text: @tr("两条都保留"); enabled: !account.busy; clicked => { SetState.action-arg("external-both", account.id); } }
+            }
+        }
+    }
+    SettingsGroup {
+        title: @tr("添加日历连接");
+        first: SetState.external-accounts.length == 0;
+        SettingsCard {
+            title: @tr("日历服务"); icon: Glyph.calendar;
+            Select {
+                width: 248px; value: root.provider; enabled: !SetState.external-connecting;
+                options: [
+                    { value: "qq", label: @tr("QQ 邮箱 / Foxmail") },
+                    { value: "google", label: "Gmail / Google Calendar" },
+                    { value: "outlook", label: "Outlook / Microsoft 365" },
+                    { value: "dav", label: @tr("其他 CalDAV 服务") },
+                ];
+                selected(value) => {
+                    root.password = "";
+                    root.configure-first = false;
+                    root.google-once = false;
+                    root.endpoint = "";
+                    root.login = value == "outlook" ? SetState.microsoft-client : "";
+                    root.connection-name = value == "google" ? "Gmail" : value == "outlook" ? "Outlook" : "";
+                    root.notes = false;
+                    root.reminders = false;
+                    root.provider = value;
+                    SetState.action("msg-close");
+                }
+            }
+        }
+        if root.google && !SetState.google-ready: InfoBar {
+            severity: Severity.info; text: @tr("此版本未提供 Google 日历自动同步。");
+        }
+        if root.outlook && !SetState.microsoft-ready: InfoBar {
+            severity: Severity.info; text: @tr("此版本未提供 Outlook 自动同步，可选择一次性导入 ICS；无需注册或填写客户端。");
+        }
+        if root.oauth-ready: SettingsCard {
+            title: @tr("同步方式");
+            description: root.once ? (root.google ? @tr("保存一份日程，在 Google 日历网页导入。以后改动不会同步。") : @tr("保存一份日程，在 Outlook 网页导入。以后改动不会同步。"))
+                : (root.google ? @tr("在浏览器授权后，自动更新独立的 FluentCal 日历。不读取 Gmail 邮件。") : @tr("在浏览器授权后，自动更新独立的 FluentCal 日历。不读取邮件内容。"));
+            Select {
+                width: 248px; value: root.once ? "once" : "auto"; enabled: !SetState.external-connecting;
+                options: [
+                    { value: "auto", label: @tr("自动同步") },
+                    { value: "once", label: @tr("一次性导入（免配置）") },
+                ];
+                selected(value) => {
+                    root.google-once = value == "once";
+                    SetState.action("msg-close");
+                }
+            }
+        }
+        if root.outlook && !SetState.microsoft-ready: SettingsCard {
+            title: @tr("同步方式");
+            description: @tr("当前版本没有内置 Outlook 登录配置。选择一次性导入即可使用，不需要创建应用。");
+            Select {
+                width: 248px; value: "once"; enabled: false;
+                options: [ { value: "once", label: @tr("一次性导入（免配置）") } ];
+            }
+        }
+        if !root.google && !root.outlook: SettingsCard {
+            title: @tr("连接名称"); description: @tr("仅在这台电脑上显示");
+            TextBox { width: 248px; max-length: 64; text <=> root.connection-name; placeholder: @tr("例如：工作日历"); }
+        }
+        if root.provider == "qq": SettingsCard {
+            title: @tr("QQ 邮箱授权码");
+            description: @tr("在邮箱设置中开启 CalDAV 并获取授权码，请勿输入登录密码。");
+            Button { text: @tr("查看帮助"); size: ButtonSize.small; clicked => { SetState.action-arg("external-help", root.provider); } }
+        }
+        if root.dav: SettingsCard {
+            title: @tr("邮箱或用户名");
+            TextBox { width: 248px; text <=> root.login; placeholder: "name@example.com"; }
+        }
+        if root.dav: SettingsCard {
+            title: @tr("授权码或应用专用密码");
+            TextBox { width: 248px; password: true; text <=> root.password; }
+        }
+        if root.dav: SettingsCard {
+            title: @tr("日历集合地址");
+            description: root.provider == "qq" ? @tr("留空尝试新建日历，或填写 dav.qq.com 上的专用日历地址。") : @tr("请填写已创建的专用日历 HTTPS 地址，避免使用主日历。");
+            TextBox { width: 248px; text <=> root.endpoint; placeholder: "https://"; }
+        }
+        SettingsCard {
+            title: @tr("同步范围");
+            Select { width: 248px; value: root.group; options: SetState.external-groups; selected(value) => { root.group = value; } }
+        }
+        if root.dav: SettingsCard {
+            title: @tr("连接后先选择同步方向"); description: @tr("想仅下载或双向同步时请开启。确认方向前不会上传任务。");
+            Toggle { checked: root.configure-first; toggled(value) => { root.configure-first = value; } }
+        }
+        SettingsCard {
+            title: @tr("包含任务备注");
+            Toggle { checked: root.notes; toggled(value) => { root.notes = value; } }
+        }
+        if !root.once: SettingsCard {
+            title: @tr("包含提醒"); description: @tr("仅同步最接近开始时间的一次提醒，完成后关闭。");
+            Toggle { checked: root.reminders; toggled(value) => { root.reminders = value; } }
+        }
+    }
+    Note { text: @tr("跳过示例和不定日待办。重复任务按过去 30 天到未来 180 天展开。连接信息由 Windows 加密保存在本机。"); }
+    if SetState.msg.shown && SetState.external-accounts.length == 0: PageMsg { min-width: 0; }
+    HorizontalLayout {
+        alignment: end;
+        Button {
+            text: SetState.external-connecting ? @tr("正在连接…") : root.once ? @tr("预览并导出 ICS")
+                : root.google ? @tr("预览并用 Google 登录") : root.outlook ? @tr("预览并用 Microsoft 登录") : @tr("预览并连接");
+            variant: ButtonVariant.accent;
+            enabled: !SetState.external-connecting && SetState.external-error == "";
+            clicked => {
+                SetState.external-connect({ provider: root.provider, label: root.connection-name, login: root.login, address: root.endpoint,
+                    secret: root.password, group: root.group, notes: root.notes, reminders: !root.once && root.reminders,
+                    configure-first: root.dav && root.configure-first, google-once: root.once });
+                root.password = "";
+            }
+        }
+    }
+}

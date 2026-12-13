@@ -16,6 +16,8 @@ const ERROR: Severity = Severity::Error;
 impl App {
     pub fn settings_action(&mut self, key: &str, arg: &str) {
         match key {
+            "external-help" | "external-sync" | "external-toggle" | "external-disconnect" | "external-local" | "external-mailbox" | "external-both" | "external-reauthorize" | "external-interval"
+            | "external-share" | "external-code" | "external-stop" => self.external_action(key, arg),
             "countdown-group" => {
                 let mut groups = self.doc.settings.calendar.countdown_groups.clone();
                 if groups.iter().any(|g| g == arg) { groups.retain(|g| g != arg); }
@@ -203,18 +205,22 @@ impl App {
 
     /// 0.2's file_save: asks where (next turn; the dialog is modal), writes, says where.
     fn settings_save(&mut self, name: &str, filter: &str, ext: &str, bytes: Vec<u8>) {
+        self.settings_save_then(name, filter, ext, bytes, Self::settings_saved);
+    }
+
+    pub(super) fn settings_save_then(&mut self, name: &str, filter: &str, ext: &str, bytes: Vec<u8>, then: impl FnOnce(&mut App, Result<String, String>) + 'static) {
         let file = format!("{name}-{}.{ext}", self.today());
         if let Some(path) = self.local_test_pick() {
             let path = format!("{path}/{file}");
             let res = std::fs::write(&path, &bytes);
-            return self.settings_saved(res.map(|()| path).map_err(|e| e.to_string()));
+            return then(self, res.map(|()| path).map_err(|e| e.to_string()));
         }
         let owner = self.settings_win.as_ref().and_then(|s| crate::platform::window::hwnd(slint::ComponentHandle::window(&s.window)));
         let (filter, ext) = (filter.to_owned(), ext.to_owned());
         slint::Timer::single_shot(Duration::ZERO, move || {
             let Some(path) = crate::platform::dialog::save_file(owner, &file, &filter, &[ext.as_str()]) else { return };
             let res = std::fs::write(&path, &bytes).map(|()| path).map_err(|e| e.to_string());
-            run(move |app| app.settings_saved(res));
+            run(move |app| then(app, res));
         });
     }
 

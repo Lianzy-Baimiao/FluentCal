@@ -59,6 +59,26 @@ describe("desktop-compatible cloud merge", () => {
   });
 });
 describe("guarded sync rounds", () => {
+  it("keeps desktop calendar settings from the latest revision when saving mobile edits", async () => {
+    const local = localStore(fixture("手机编辑"));
+    let revision = 1;
+    const remote: Remote = {
+      fetch: async () => {
+        const seconds = revision === 1 ? 30 : 300;
+        const text = encodeCloud(emptyDocument(), "PC", NOW, { values: { uploadSeconds: seconds }, stamps: { uploadSeconds: NOW + revision, removed: NOW } });
+        return { text, revision: String(revision) };
+      },
+      put: async text => {
+        if (revision++ === 1) throw new SyncError("conflict", "updated");
+        expect(decodeCloud(text)?.calendars).toEqual({ values: { uploadSeconds: 300 }, stamps: { uploadSeconds: NOW + 2, removed: NOW } });
+      },
+    };
+    await syncRound(local.store, remote, "phone");
+    expect(revision).toBe(3);
+    expect(local.doc).not.toHaveProperty("calendarProfiles");
+    expect(local.doc.meta).not.toHaveProperty("calendarProfiles");
+  });
+
   it.each(["{broken", '{"app":"Other","format":1,"data":{}}', '{"app":"FluentCal","format":2,"data":{}}', '{"app":"FluentCal","format":1,"data":{"tasks":{},"groups":[]}}'])
     ("never uploads or absorbs invalid remote data: %s", async text => {
       const local = localStore();

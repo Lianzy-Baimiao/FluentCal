@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use fluentcal_core::cloud::engine::{cycle, Mode, Outcome, SyncState};
 use fluentcal_core::cloud::{http::Http, webdav::WebDav, ErrKind, SyncError};
+use fluentcal_core::external::{self, profiles, Direction, Options, Policy, Provider, Summary};
 use fluentcal_core::store::Store;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -116,6 +117,64 @@ fn two_pcs_converge_with_edits_deletes_and_conflicts() {
     assert_eq!(titles(&b), ["B 的任务（改）", "B 的新任务", "C 的任务"]);
     round(&a, &base, &mut sa, Mode::Normal, "pw").unwrap();
     assert_eq!(titles(&a), titles(&b));
+}
+
+#[test]
+fn calendar_settings_follow_tasks_without_authorizing_the_other_pc() {
+    let dav = Arc::new(Mutex::new(Dav::default()));
+    let base = dav_server(dav.clone());
+    let owner = store("calendar-owner");
+    let desktop = store("calendar-desktop");
+    let mut owner_state = SyncState::default();
+    let mut desktop_state = SyncState::default();
+    let mut info = Summary {
+        id: fluentcal_core::tasks::uid(), provider: Provider::Qq, label: "private@example.org".into(),
+        options: Options { group: Some("work".into()), notes: true, reminders: false },
+        policy: Policy { direction: Direction::Both, target: "work".into(), minutes: 15, deletions: false },
+        enabled: true, last_success: 0, linked: 91, configure_first: false, channel: None, joined: false,
+    };
+    assert_eq!(profiles::upload_seconds(&owner), 10);
+    profiles::set_upload_seconds(&owner, 30);
+    profiles::set_upload_seconds(&owner, 0);
+    profiles::publish(&owner, std::slice::from_ref(&info));
+    let generation = owner.data_gen();
+    profiles::publish(&owner, std::slice::from_ref(&info));
+    assert_eq!(generation, owner.data_gen());
+    assert!(profiles::other_devices(&owner, std::slice::from_ref(&info)).is_empty());
+    assert!(round(&owner, &base, &mut owner_state, Mode::Normal, "pw").unwrap().uploaded);
+    let raw = String::from_utf8(dav.lock().unwrap().file.as_ref().unwrap().0.clone()).unwrap();
+    assert!(!raw.contains("private@example.org") && !raw.contains("linked") && !raw.contains("login"));
+    let received = round(&desktop, &base, &mut desktop_state, Mode::Normal, "pw").unwrap();
+    assert!(received.downloaded && !received.uploaded);
+    assert_eq!(profiles::upload_seconds(&desktop), 30);
+    let shared = profiles::other_devices(&desktop, &[]);
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].0, info.id);
+    let profile = &shared[0].1;
+    assert!(profile.provider == Provider::Qq && profile.options.notes && profile.enabled);
+    assert_eq!(profile.options.group.as_deref(), Some("work"));
+    assert_eq!((profile.policy.direction, profile.policy.minutes), (Direction::Both, 15));
+    assert!(external::accounts(&desktop.dir).unwrap().is_empty());
+    assert!(!desktop.dir.join("external-calendars").exists());
+    tick();
+    profiles::set_upload_seconds(&desktop, 300);
+    put_task(&desktop, "task", "另一台电脑的修改");
+    assert!(round(&desktop, &base, &mut desktop_state, Mode::Normal, "pw").unwrap().uploaded);
+    assert!(round(&owner, &base, &mut owner_state, Mode::Normal, "pw").unwrap().downloaded);
+    assert_eq!(titles(&owner), ["另一台电脑的修改"]);
+    assert_eq!(profiles::upload_seconds(&owner), 300);
+    tick();
+    info.enabled = false;
+    profiles::publish(&owner, std::slice::from_ref(&info));
+    round(&owner, &base, &mut owner_state, Mode::Normal, "pw").unwrap();
+    round(&desktop, &base, &mut desktop_state, Mode::Normal, "pw").unwrap();
+    assert!(!profiles::other_devices(&desktop, &[])[0].1.enabled);
+    tick();
+    profiles::forget(&owner, &info.id);
+    round(&owner, &base, &mut owner_state, Mode::Normal, "pw").unwrap();
+    round(&desktop, &base, &mut desktop_state, Mode::Normal, "pw").unwrap();
+    assert!(profiles::other_devices(&desktop, &[]).is_empty());
+    assert!(!round(&desktop, &base, &mut desktop_state, Mode::Normal, "pw").unwrap().uploaded);
 }
 
 #[test]

@@ -7,10 +7,12 @@ pub mod commands;
 pub mod io;
 pub mod view;
 pub mod mobile;
+pub mod external;
 
 use crate::app::{run, App};
 use crate::windows::framed::{self, Spec};
 use crate::{SetState, SettingsWindow, Severity};
+use fluentcal_core::external::Provider;
 use slint::ComponentHandle;
 use view::Local;
 
@@ -38,6 +40,14 @@ pub struct SettingsWin {
 /// Wires the pages' callbacks to the app.
 fn wire(w: &SettingsWindow) {
     let g = w.global::<SetState>();
+    g.set_google_ready(fluentcal_core::external::google_client_ready());
+    g.set_microsoft_ready(fluentcal_core::external::microsoft_client_ready());
+    g.set_microsoft_client(Provider::Outlook.client_id().into());
+    g.on_external_connect(|draft| run(move |app| app.external_preview(draft)));
+    g.on_calendar_join(|id, code, login, secret, address| run(move |app| app.calendar_join(fluentcal_core::external::shared::Join {
+        id: id.to_string(), code: code.to_string(), login: login.to_string(), secret: secret.to_string(), address: address.to_string(),
+    })));
+    g.on_calendar_preview(|id, mode, target, interval, deletes| run(move |app| app.calendar_preview(&id, &mode, &target, &interval, deletes)));
     g.on_set_bool(|p, v| run(move |a| a.settings_set(&p, serde_json::json!(v))));
     g.on_set_num(|p, v| run(move |a| a.settings_set(&p, fluentcal_core::settings_page::num(f64::from(v)))));
     g.on_set_str(|p, v| run(move |a| a.settings_set(&p, serde_json::json!(v.as_str()))));
@@ -96,6 +106,7 @@ impl App {
         let info = self.settings_info();
         if let Some(s) = &self.settings_win {
             view::push(&s.window, &self.doc, &info, &s.local);
+            if s.local.page == "external" { self.external_push(&s.window); }
         }
         self.group_delete_refresh(crate::group_delete::Host::Settings);
     }
@@ -133,7 +144,7 @@ impl App {
     }
 
     pub fn settings_navigate(&mut self, page: &str) {
-        const PAGES: [&str; 11] = ["general", "appearance", "calendar", "gantt", "groups", "reminders", "data", "sync", "web", "mcp", "about"];
+        const PAGES: [&str; 12] = ["general", "appearance", "calendar", "gantt", "groups", "reminders", "data", "sync", "external", "web", "mcp", "about"];
         let Some(s) = &mut self.settings_win else { return };
         if !PAGES.contains(&page) {
             return;

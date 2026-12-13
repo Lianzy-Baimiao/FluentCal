@@ -34,9 +34,10 @@ pub struct Http {
     direct: Agent,
 }
 
-fn agent(proxy: Option<Proxy>, timeout: Duration) -> Agent {
+fn agent(proxy: Option<Proxy>, timeout: Duration, follow: bool) -> Agent {
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-    let config = Agent::config_builder()
+    let builder = Agent::config_builder();
+    let config = if follow { builder } else { builder.max_redirects(0).max_redirects_will_error(false) }
         .tls_config(tls)
         .proxy(proxy)
         .http_status_as_error(false)
@@ -77,7 +78,12 @@ impl Http {
                 Some(Proxy::new(&p).map_err(|_| SyncError::config(tr("代理地址格式不对，应为 http://地址:端口")))?)
             }
         };
-        Ok(Http { agent: agent(proxy, timeout), direct: agent(None, timeout) })
+        Ok(Http { agent: agent(proxy, timeout, true), direct: agent(None, timeout, true) })
+    }
+
+    pub(crate) fn calendar() -> Http {
+        let timeout = Duration::from_secs(25);
+        Http { agent: agent(Proxy::try_from_env(), timeout, false), direct: agent(None, timeout, false) }
     }
 
     pub fn send(&self, method: &str, url: &str, headers: &[(&str, String)], body: Option<Vec<u8>>) -> Result<Resp, SyncError> {

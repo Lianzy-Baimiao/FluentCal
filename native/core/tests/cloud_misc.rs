@@ -22,6 +22,23 @@ fn format_refuses_foreign_and_newer_files() {
 }
 
 #[test]
+fn calendar_profile_export_strips_unshared_fields_and_invalid_intervals() {
+    let id = fluentcal_core::tasks::uid();
+    let profile = json!({
+        "provider":"Outlook", "device":"office", "enabled":true, "configureFirst":false,
+        "policy":{"direction":"Upload", "target":"", "minutes":5, "deletions":false},
+        "options":{"group":null,"notes":true,"reminders":true,"login":"private"},
+        "calendar":"private", "endpoint":"private", "links":["private"], "refresh":"private"
+    });
+    let view = cloud_view(&json!({"calendarProfiles": {&id:profile, "uploadSeconds":1, "private":true},
+        "meta":{"calendarProfiles":{&id:123, "private":456}}}));
+    assert_eq!(view["calendarProfiles"][&id]["provider"], "Outlook");
+    assert!(!view.to_string().contains("private"));
+    assert!(view["calendarProfiles"].get("uploadSeconds").is_none());
+    assert_eq!(view, decode(&encode(&view, 7)).unwrap().unwrap().view);
+}
+
+#[test]
 fn signature_ignores_key_order_and_settings() {
     let a = json!({ "tasks": { "x": { "a": 1, "b": 2 }, "y": {} }, "settings": { "theme": "dark" } });
     let b = json!({ "tasks": { "y": {}, "x": { "b": 2, "a": 1 } }, "holidays": { "2026": {} } });

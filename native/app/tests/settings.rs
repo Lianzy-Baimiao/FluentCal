@@ -72,9 +72,26 @@ impl T {
     /// A real click (pointer events) on the button labelled `label`, e.g. in the confirmation.
     fn click_button(&self, label: &str) {
         use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        let button = ElementHandle::find_by_accessible_label(&self.w, label).find(|element| element.accessible_role() == Some(AccessibleRole::Button)).unwrap_or_else(|| panic!("no button {label:?}"));
+        self.click(&button);
+    }
+    fn scroll_to_bottom(&self) {
+        self.w.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(500.0, 410.0), delta_x: 0.0, delta_y: -1000.0,
+        });
+        settle();
+    }
+    fn choose(&self, current: &str, choice: &str) {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        let field = ElementHandle::find_by_element_type_name(&self.w, "Select").find(|element| element.accessible_value().as_deref() == Some(current) && element.size().width > 0.0).expect(current);
+        self.click(&field);
+        let item = ElementHandle::find_by_accessible_label(&self.w, choice).find(|element| element.accessible_role() == Some(AccessibleRole::ListItem))
+            .unwrap_or_else(|| panic!("No {choice} in {current} dropdown at {:?}, size {:?}, window {:?}", field.absolute_position(), field.size(), self.w.window().size()));
+        self.click(&item);
+    }
+    fn click(&self, element: &i_slint_backend_testing::ElementHandle) {
         use slint::platform::{PointerEventButton, WindowEvent};
-        let b = ElementHandle::find_by_accessible_label(&self.w, label).find(|e| e.accessible_role() == Some(AccessibleRole::Button)).unwrap_or_else(|| panic!("no button {label:?}"));
-        let (p, s) = (b.absolute_position(), b.size());
+        let (p, s) = (element.absolute_position(), element.size());
         let position = slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
         let button = PointerEventButton::Left;
         self.w.window().dispatch_event(WindowEvent::PointerMoved { position });
@@ -97,6 +114,225 @@ fn doc_with(tasks: Value) -> Value {
 
 fn task(id: &str, title: &str) -> Value {
     json!({ "id": id, "title": title, "start": "2026-10-14", "end": "2026-10-14", "progress": 0, "done": false, "order": 1, "createdAt": 1, "updatedAt": 1 })
+}
+
+#[test]
+fn external_calendar_requires_consent_and_keeps_credentials_out_of_the_document() {
+    let app = start("external", Some(doc_with(json!({"one":task("one", "sample event")}))), "external");
+    assert_eq!(app.g().get_page(), "external");
+    assert_eq!(app.g().get_external_accounts().row_count(), 0);
+    assert_eq!(app.g().get_external_groups().row_count(), 2);
+    assert_eq!(app.g().get_calendar_targets().row_count(), 1);
+    assert_eq!(app.g().get_calendar_targets().row_data(0).unwrap().value, "g:");
+    let mut draft = fluentcal_app::SCalendarDraft {
+        label: "private calendar".into(), provider: "google".into(), group: "*".into(), ..Default::default()
+    };
+    app.g().invoke_external_connect(draft.clone());
+    if fluentcal_core::external::google_client_ready() {
+        assert!(app.w.get_confirm_content().contains("1 条日程"));
+        app.answer("close");
+    } else {
+        assert_eq!(app.msg().0, Severity::Error);
+    }
+    draft.provider = "qq".into();
+    draft.login = "name@example.com".into();
+    draft.secret = "calendar-test-placeholder".into();
+    app.g().invoke_external_connect(draft.clone());
+    settle();
+    assert!(app.w.get_confirm_content().contains('1'));
+    assert!(!app.w.get_confirm_content().contains("calendar-test-placeholder"));
+    app.answer("close");
+    assert!(!app.g().get_external_connecting());
+    assert!(!app.dir.join("external-calendars").exists());
+    assert!(!app.saved().to_string().contains("calendar-test-placeholder"));
+    draft.configure_first = true;
+    app.g().invoke_external_connect(draft);
+    settle();
+    assert_eq!(app.w.get_confirm_primary(), "仅连接");
+    assert!(app.w.get_confirm_content().contains("不会上传或下载任务"));
+    app.answer("close");
+    assert!(!app.dir.join("external-calendars").exists());
+}
+
+#[test]
+fn google_never_asks_regular_users_to_create_a_client() {
+    use i_slint_backend_testing::ElementHandle;
+    let mut event = task("one", "One event");
+    event["notes"] = json!("not in the file");
+    let app = start("google-user-flow", Some(doc_with(json!({"one":event}))), "external");
+    let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
+    fluentcal_app::webcmd::captured_urls();
+    app.choose("QQ 邮箱 / Foxmail", "Gmail / Google Calendar");
+    assert!(!has("客户端 ID") && !has("客户端密钥") && !has("连接名称"));
+    assert!(!has("创建客户端") && !has("测试用户") && !has("载入配置并预览"));
+    let ready = fluentcal_core::external::google_client_ready();
+    if !ready {
+        assert!(has("此版本未提供 Google 日历自动同步。"));
+    } else {
+        app.choose("自动同步", "一次性导入（免配置）");
+    }
+    let out = app.dir.join("export");
+    std::fs::create_dir_all(&out).unwrap();
+    app.pick(&out);
+    app.scroll_to_bottom();
+    app.click_button("预览并导出 ICS");
+    assert!(app.w.get_confirm_content().contains("1 条日程"));
+    app.click_button("取消");
+    assert!(fluentcal_app::webcmd::captured_urls().is_empty());
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    app.click_button("预览并导出 ICS");
+    app.click_button("保存并打开导入页");
+    let file = std::fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(text.contains("SUMMARY:One event") && !text.contains("not in the file"));
+    assert_eq!(fluentcal_app::webcmd::captured_urls(), ["https://calendar.google.com/calendar/u/0/r/settings/export"]);
+    assert!(!app.dir.join("external-calendars").exists());
+}
+
+#[test]
+fn google_sign_in_is_the_default_and_cancel_does_not_open_the_browser() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = start("google-preview", Some(doc_with(json!({"one":task("one", "unshared title")}))), "external");
+    let ready = fluentcal_core::external::google_client_ready();
+    assert_eq!(app.g().get_google_ready(), ready);
+    fluentcal_app::webcmd::captured_urls();
+    app.choose("QQ 邮箱 / Foxmail", "Gmail / Google Calendar");
+    let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
+    app.scroll_to_bottom();
+    assert_eq!(has("预览并用 Google 登录"), ready);
+    if !ready {
+        assert!(has("预览并导出 ICS"));
+        assert!(fluentcal_app::webcmd::captured_urls().is_empty());
+        return;
+    }
+    app.click_button("预览并用 Google 登录");
+    assert_eq!(app.w.get_confirm_primary(), "用 Google 登录");
+    let preview = app.w.get_confirm_content();
+    assert!(preview.contains("Google Calendar") && preview.contains("1 条日程"));
+    assert!(!preview.contains("备注") && !preview.contains("提醒") && !preview.contains("unshared title"));
+    assert!(!preview.contains("googleusercontent.com"));
+    assert!(fluentcal_app::webcmd::captured_urls().is_empty());
+    app.click_button("取消");
+    assert!(fluentcal_app::webcmd::captured_urls().is_empty());
+    assert!(!app.g().get_external_connecting());
+    assert_eq!(app.g().get_external_accounts().row_count(), 0);
+    assert!(!app.dir.join("external-calendars").exists());
+    assert!(!app.saved().to_string().contains("googleusercontent.com"));
+}
+
+#[test]
+fn outlook_never_exposes_app_registration_and_has_an_ics_fallback() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = start("outlook-user-flow", Some(doc_with(json!({"one":task("one", "Outlook event")}))), "external");
+    let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
+    let ready = fluentcal_core::external::microsoft_client_ready();
+    assert_eq!(app.g().get_microsoft_ready(), ready);
+    fluentcal_app::webcmd::captured_urls();
+    app.choose("QQ 邮箱 / Foxmail", "Outlook / Microsoft 365");
+    assert!(!has("客户端 ID") && !has("客户端密钥") && !has("连接名称"));
+    assert!(!has("桌面应用配置") && !has("注册 Microsoft 桌面应用") && !has("查看帮助"));
+    if ready {
+        app.scroll_to_bottom();
+        assert!(has("预览并用 Microsoft 登录"));
+        app.click_button("预览并用 Microsoft 登录");
+        assert_eq!(app.w.get_confirm_primary(), "用 Microsoft 登录");
+        assert!(app.w.get_confirm_content().contains("Outlook"));
+        assert!(!app.w.get_confirm_content().contains(fluentcal_core::external::Provider::Outlook.client_id()));
+        app.click_button("取消");
+        return;
+    }
+    assert!(has("此版本未提供 Outlook 自动同步，可选择一次性导入 ICS；无需注册或填写客户端。"));
+    assert!(has("一次性导入（免配置）"));
+    app.scroll_to_bottom();
+    assert!(has("预览并导出 ICS"));
+    assert!(fluentcal_app::webcmd::captured_urls().is_empty());
+
+    let out = app.dir.join("export");
+    std::fs::create_dir_all(&out).unwrap();
+    app.pick(&out);
+    app.click_button("预览并导出 ICS");
+    assert!(app.w.get_confirm_content().contains("1 条日程"));
+    app.click_button("取消");
+    assert!(fluentcal_app::webcmd::captured_urls().is_empty());
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+
+    app.click_button("预览并导出 ICS");
+    app.click_button("保存并打开导入页");
+    let file = std::fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+    assert!(std::fs::read_to_string(file).unwrap().contains("SUMMARY:Outlook event"));
+    assert_eq!(fluentcal_app::webcmd::captured_urls(), ["https://outlook.office.com/calendar/"]);
+    assert!(!app.dir.join("external-calendars").exists());
+}
+
+#[test]
+fn calendar_interval_and_shared_profile_need_no_second_login() {
+    let mut doc = doc_with(json!({}));
+    let id = fluentcal_core::tasks::uid();
+    doc["calendarProfiles"] = json!({id: {
+        "provider":"Outlook", "device":"Home-PC", "enabled":true, "configureFirst":false,
+        "policy":{"direction":"Upload", "target":"", "minutes":5, "deletions":false},
+        "options":{"group":null,"notes":true,"reminders":true}
+    }});
+    let app = start("shared-calendar", Some(doc), "external");
+    assert_eq!(app.g().get_upload_seconds(), "10");
+    let profile = app.g().get_external_accounts().row_data(0).unwrap();
+    assert!(profile.shared && profile.name.contains("Home-PC") && profile.name.contains("Outlook"));
+    assert!(profile.status.contains("仅上传") && profile.status.contains("包含任务备注"));
+    app.choose("每 10 秒", "每 1 分钟");
+    assert_eq!(app.g().get_upload_seconds(), "60");
+    assert_eq!(app.saved()["calendarProfiles"]["uploadSeconds"], 60);
+    app.g().invoke_action_arg("external-sync".into(), profile.id);
+    assert!(!app.dir.join("external-calendars").exists());
+    app.click_button("设备同步设置");
+    assert_eq!(app.g().get_page(), "sync");
+    assert!(!app.g().get_sync().enabled);
+}
+
+#[test]
+fn shared_calendar_pairing_is_opt_in_and_does_not_create_another_calendar() {
+    use i_slint_backend_testing::ElementHandle;
+    let mut doc = doc_with(json!({}));
+    let id = fluentcal_core::tasks::uid();
+    doc["calendarProfiles"] = json!({id: {
+        "provider":"Outlook", "device":"Home-PC", "enabled":true, "configureFirst":false,
+        "channel":fluentcal_core::tasks::uid(),
+        "policy":{"direction":"Upload", "target":"", "minutes":5, "deletions":false},
+        "options":{"group":null,"notes":false,"reminders":false}
+    }});
+    let app = start("calendar-pairing", Some(doc), "external");
+    let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
+    assert!(has("外部日历（测试功能）"));
+    assert!(!has("在本机开启"));
+    let mut sync = app.g().get_sync();
+    sync.enabled = true;
+    sync.cloud = true;
+    app.g().set_sync(sync);
+    settle();
+    assert!(!has("授权并加入"));
+    app.click_button("在本机开启");
+    assert!(has("日历配对码") && has("授权并加入"));
+    assert!(!app.g().get_external_connecting());
+    app.click_button("取消");
+    assert!(!has("授权并加入") && has("在本机开启"));
+    assert!(!app.dir.join("external-calendars").exists());
+}
+
+#[test]
+fn existing_calendar_offers_direction_controls_without_reconnecting() {
+    let app = start("direction", Some(doc_with(json!({}))), "external");
+    let row = fluentcal_app::SExternal { id: "mock".into(), name: "QQ".into(), dav: true, enabled: true,
+        direction: "upload".into(), target: "g:".into(), interval: "5".into(), ..Default::default() };
+    app.g().set_external_accounts(slint::ModelRc::new(slint::VecModel::from(vec![row])));
+    let seen = Arc::new(Mutex::new(None));
+    let capture = seen.clone();
+    app.g().on_calendar_preview(move |id, mode, group, interval, deletes| {
+        *capture.lock().unwrap() = Some((id.to_string(), mode.to_string(), group.to_string(), interval.to_string(), deletes));
+    });
+    settle();
+    app.click_button("同步方向");
+    app.click_button("预览变更");
+    assert_eq!(*seen.lock().unwrap(), Some(("mock".into(), "upload".into(), "g:".into(), "5".into(), false)));
+    assert!(!app.dir.join("external-calendars").exists());
 }
 
 #[test]

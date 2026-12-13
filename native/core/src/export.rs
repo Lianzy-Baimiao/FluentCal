@@ -49,12 +49,20 @@ fn compact(iso: &str) -> String {
 }
 const ICS_DAYS: [&str; 7] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
-fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace(';', "\\;").replace(',', "\\,").replace("\r\n", "\\n").replace('\n', "\\n")
+pub(crate) fn calendar_text(input: &str) -> String {
+    input.replace("\r\n", "\n").chars().map(|ch| match ch {
+        '\r' | '\u{b}' | '\u{c}' => '\n',
+        '\0'..='\u{8}' | '\u{e}'..='\u{1f}' | '\u{7f}' | '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        _ => ch,
+    }).collect()
+}
+
+pub(crate) fn esc(s: &str) -> String {
+    calendar_text(s).replace('\\', "\\\\").replace(';', "\\;").replace(',', "\\,").replace('\n', "\\n")
 }
 
 /// Folds lines longer than 75 octets (UTF-8) as required by RFC 5545.
-fn fold(line: &str) -> String {
+pub(crate) fn fold(line: &str) -> String {
     if line.len() <= 75 {
         return line.to_owned();
     }
@@ -72,7 +80,7 @@ fn fold(line: &str) -> String {
 }
 
 /// UTC time as 20261029T083000Z.
-fn stamp(ms: i64) -> String {
+pub(crate) fn stamp(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let (date, rest) = (from_day_num(secs.div_euclid(86_400) as i32), secs.rem_euclid(86_400));
     format!("{}T{:02}{:02}{:02}Z", compact(&date), rest / 3600, rest % 3600 / 60, rest % 60)

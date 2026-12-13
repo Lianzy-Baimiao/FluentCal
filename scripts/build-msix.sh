@@ -25,9 +25,30 @@ for field in "${version_fields[@]}"; do
   (( 10#$field <= 65535 )) || invalid_version
 done
 
+source "$root/scripts/microsoft-client.sh"
+if [[ ${FLUENTCAL_MICROSOFT_ICS_ONLY:-} == 1 ]]; then
+  unset FLUENTCAL_MICROSOFT_CLIENT_ID
+elif [[ "$name" == FluentCal.Test ]]; then
+  load_microsoft_client optional
+else
+  load_microsoft_client required
+fi
 target="$(sed -n 's/^target-dir *= *"\(.*\)"/\1/p' .cargo/config.toml | sed 's#\\\\#/#g' | head -1)"
 exe="${target:-target}/release/fluentcal.exe"
 [ -f "$exe" ] || { echo "no $exe: run scripts/build-native.sh first"; exit 1; }
+google_config="${FLUENTCAL_GOOGLE_DESKTOP_FILE:-$LOCALAPPDATA/FluentCal-Build/google-desktop.json}"
+if [[ -f "$google_config" ]]; then
+  "$exe" --check-google-desktop "$(cygpath -aw "$google_config")" || { echo 'Invalid Google desktop configuration.' >&2; exit 1; }
+elif [[ "$name" != FluentCal.Test && ${FLUENTCAL_GOOGLE_ICS_ONLY:-} != 1 ]]; then
+  echo 'Missing Google desktop configuration. Set FLUENTCAL_GOOGLE_ICS_ONLY=1 for an ICS-only package.' >&2
+  exit 1
+fi
+if [[ -n ${FLUENTCAL_MICROSOFT_CLIENT_ID:-} ]]; then
+  "$exe" --check-microsoft-client "$FLUENTCAL_MICROSOFT_CLIENT_ID" || { echo 'The executable was not built with the configured Microsoft client ID.' >&2; exit 1; }
+elif [[ ${FLUENTCAL_MICROSOFT_ICS_ONLY:-} == 1 ]] && "$exe" --check-microsoft-client; then
+  echo 'Rebuild fluentcal.exe with FLUENTCAL_MICROSOFT_ICS_ONLY=1 before packaging.' >&2
+  exit 1
+fi
 
 tools="$HOME/tools/sdk-buildtools"
 makeappx="$(find "$tools" -path '*x64*' -name makeappx.exe 2>/dev/null | head -1 || true)"
@@ -43,6 +64,9 @@ stage="$(dirname "$exe")/msix"
 rm -rf "$stage"
 mkdir -p "$stage/assets"
 cp "$exe" "$stage/fluentcal.exe"
+if [[ -f "$google_config" && ${FLUENTCAL_GOOGLE_ICS_ONLY:-} != 1 ]]; then
+  cp "$google_config" "$stage/google-desktop.json"
+fi
 icons="$root/src-tauri/icons"
 cp "$icons/StoreLogo.png" "$icons/Square44x44Logo.png" "$icons/Square150x150Logo.png" "$stage/assets/"
 sed -e "s|\$IDENTITY_NAME|$name|" -e "s|\$PUBLISHER_NAME|$pubname|" -e "s|\$PUBLISHER|$publisher|" -e "s|\$VERSION|$version|" \

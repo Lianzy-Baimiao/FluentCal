@@ -13,6 +13,7 @@ import { AppearancePage } from "settings_appearance.slint";
 import { CalendarPage, GanttPage, GroupsPage } from "settings_calendar.slint";
 import { RemindersPage, DataPage } from "settings_data.slint";
 import { SyncPage } from "settings_sync.slint";
+import { ExternalPage } from "settings_external.slint";
 import { WebPage, AboutPage } from "settings_web.slint";
 import { McpPage } from "settings_mcp.slint";
 import { GroupDeleteDialog } from "group_delete.slint";
@@ -27,7 +28,7 @@ export component SettingsWindow inherits Window {
     preferred-width: 980px;
     preferred-height: 700px;
     min-width: 760px;
-    min-height: 520px;
+    min-height: 540px;
     in property <string> confirm-title;
     in property <string> confirm-content;
     in property <string> confirm-primary: @tr("确定");
@@ -65,6 +66,7 @@ export component SettingsWindow inherits Window {
                 { key: "reminders", label: @tr("提醒"), icon: Glyph.alarm },
                 { key: "data", label: @tr("数据"), icon: Glyph.data },
                 { key: "sync", label: @tr("同步"), icon: Glyph.cloud },
+                { key: "external", label: @tr("外部日历（测试功能）"), icon: Glyph.link },
                 { key: "web", label: @tr("网页查看"), icon: Glyph.globe },
                 { key: "mcp", label: @tr("AI 助手"), icon: Glyph.robot },
             ];
@@ -78,6 +80,7 @@ export component SettingsWindow inherits Window {
             if SetState.page == "reminders": RemindersPage { spacing: 4px; }
             if SetState.page == "data": DataPage { }
             if SetState.page == "sync": SyncPage { }
+            if SetState.page == "external": ExternalPage { }
             if SetState.page == "web": WebPage { }
             if SetState.page == "mcp": McpPage { }
             if SetState.page == "about": AboutPage { }

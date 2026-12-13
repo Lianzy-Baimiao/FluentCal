@@ -10,6 +10,7 @@ pub mod countdown;
 pub mod datadir;
 pub mod date;
 pub mod editor;
+pub mod external;
 pub mod export;
 pub mod flex;
 pub mod gantt;

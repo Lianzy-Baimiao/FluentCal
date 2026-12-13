@@ -4,6 +4,7 @@
 //! `Remote`.
 
 use crate::i18n::{tr, trf};
+use crate::external::profiles;
 
 
 pub mod engine;
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Collections that are synced. Holiday data is per PC (each one downloads it itself).
-pub const SYNCED: [&str; 3] = ["tasks", "groups", "dayMarks"];
+pub const SYNCED: [&str; 4] = ["tasks", "groups", "dayMarks", profiles::COLLECTION];
 pub const FILE_NAME: &str = "fluentcal-data.json";
 /// Cloud file format version written by this build.
 pub const FORMAT: i64 = 1;
@@ -35,6 +36,7 @@ pub enum ErrKind {
     Remote,
     /// Unexpected answer from the server (5xx, rate limit).
     Server,
+    RateLimited { retry_after_secs: u32 },
     /// Someone else uploaded in between: fetch, merge and try again.
     Conflict,
 }
@@ -124,8 +126,16 @@ pub fn cloud_view(doc: &Value) -> Value {
     let mut data = json!({});
     let mut meta = json!({});
     for col in SYNCED {
-        data[col] = doc.get(col).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
-        meta[col] = doc.pointer(&format!("/meta/{col}")).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+        let mut stamps = doc.pointer(&format!("/meta/{col}")).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+        if col == profiles::COLLECTION {
+            profiles::shared_stamps(&mut stamps);
+            let values = profiles::shared_values(&doc[col]);
+            if values == json!({}) && stamps == json!({}) { continue; }
+            data[col] = values;
+        } else {
+            data[col] = doc.get(col).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+        }
+        meta[col] = stamps;
     }
     data["meta"] = meta;
     data

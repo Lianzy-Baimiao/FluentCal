@@ -105,6 +105,10 @@ fn resources() {
     });
     if ok {
         println!("cargo:rustc-link-arg-bins={}", out.display());
+    } else if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+    {
+        panic!("Windows release builds require rc.exe, windres, or llvm-windres for the app icon and manifest");
     } else {
         println!("cargo:warning=Windows resource compiler not found: fluentcal.exe is built without icon and manifest");
     }

@@ -93,7 +93,7 @@ export component SyncPage inherits VerticalLayout {
         SettingsCard {
             icon: Glyph.sync;
             title: @tr("同步方式");
-            description: @tr("多台电脑使用同一个地方即可共用任务。只同步任务、分组和日期颜色，设置留在每台电脑上");
+            description: @tr("多台电脑使用同一个同步位置即可共用任务、分组、日期颜色和外部日历配置。邮箱授权信息保留在连接日历的电脑上。");
             Select {
                 width: 290px;
                 enabled: !SetState.sync.locked;

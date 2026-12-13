@@ -22,6 +22,7 @@ pub struct App {
     pub store: Arc<Store>,
     pub cloud: Arc<Cloud>,
     pub sync: Status,
+    pub external: crate::windows::settings::external::State,
     pub doc: Doc,
     pub sys: SystemInfo,
     pub tokens: Tokens,
@@ -123,6 +124,7 @@ impl App {
     pub fn reload(&mut self) {
         let old = self.doc.settings.clone();
         self.doc = Doc::from_value(&self.store.snapshot());
+        self.publish_calendars();
         self.history.clear();
         self.load_holidays();
         self.settings_changed(&old);

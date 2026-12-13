@@ -54,7 +54,7 @@ fn pruned(mut view: Value) -> Value {
     let cutoff = now_ms() - crate::merge::TOMBSTONE_DAYS * 86_400_000;
     for col in super::SYNCED {
         let present: Vec<String> = view[col].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-        if let Some(m) = view["meta"][col].as_object_mut() {
+        if let Some(m) = view["meta"].get_mut(col).and_then(Value::as_object_mut) {
             m.retain(|id, t| present.contains(id) || t.as_i64().unwrap_or(0) >= cutoff);
         }
     }

@@ -32,6 +32,10 @@ fn valid_name(s: &str) -> bool {
 }
 
 impl Git {
+    pub(crate) fn select_calendar(&mut self, suffix: &str) {
+        self.path.push_str(suffix);
+    }
+
     /// `api`: https://api.github.com or https://gitee.com/api/v5 (tests pass a mock server).
     pub fn new(http: Http, flavor: Flavor, api: &str, repo: &str, branch: &str, path: &str, token: &str) -> Result<Git, SyncError> {
         let repo = repo.trim().trim_end_matches(".git");

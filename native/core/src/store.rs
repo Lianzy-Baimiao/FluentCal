@@ -32,7 +32,7 @@ pub enum StoreEvent {
 
 pub type Listener = Box<dyn Fn(&StoreEvent) + Send + Sync>;
 
-pub const COLLECTIONS: [&str; 4] = ["tasks", "groups", "dayMarks", "holidays"];
+pub const COLLECTIONS: [&str; 5] = ["tasks", "groups", "dayMarks", "holidays", crate::external::profiles::COLLECTION];
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(400);
 const DAILY_BACKUPS_KEPT: usize = 14;
 /// In backups/: the last saved content. Recovery takes the newest valid file there, which is
@@ -299,6 +299,24 @@ impl Store {
         self.mark_dirty(&mut g);
     }
 
+    pub(crate) fn apply_calendar(&self, before: &Value, items: Map<String, Value>) -> bool {
+        {
+            let mut current = self.inner.lock().unwrap();
+            if current.doc["tasks"] != before["tasks"] || current.doc["groups"] != before["groups"]
+                || current.doc["meta"]["tasks"] != before["meta"]["tasks"] { return false; }
+            if items.is_empty() { return true; }
+            crate::merge::stamp(&mut current.doc, "tasks", items.keys(), now_ms());
+            let tasks = current.doc["tasks"].as_object_mut().expect("normalized tasks");
+            for (id, value) in &items {
+                if value.is_null() { tasks.remove(id); } else { tasks.insert(id.clone(), value.clone()); }
+            }
+            self.bump_data();
+            self.mark_dirty(&mut current);
+        }
+        self.emit(StoreEvent::Changed { origin: "calendar".into(), collection: "tasks".into(), items });
+        true
+    }
+
     /// Replaces the document (import, restore). Its items count as edited now, so a synced
     /// copy elsewhere doesn't undo the import; earlier deletions are remembered.
     /// This PC's cloud sync settings are kept: they go with passwords in the Windows
@@ -441,7 +459,7 @@ pub fn deep_merge(target: &mut Value, patch: &Value) {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     {
         let mut f = fs::File::create(&tmp)?;

@@ -49,7 +49,17 @@ export function mergeCloud(ours: CloudView, theirs: CloudView) {
   }
   return prune(ours);
 }
-export function decodeCloud(text: string): { view: CloudView; device: string | null; savedAt: number | null } | null {
+type DesktopCalendars = { values: Record<string, unknown>; stamps: Record<string, number> };
+
+function desktopCalendars(data: Record<string, unknown>, meta: Record<string, unknown> | undefined): DesktopCalendars | undefined {
+  const values = data.calendarProfiles, stamps = meta?.calendarProfiles;
+  if (values === undefined && stamps === undefined) return undefined;
+  if (!values || typeof values !== "object" || Array.isArray(values) || !stamps || typeof stamps !== "object" || Array.isArray(stamps)
+    || Object.values(stamps).some(stamp => !Number.isSafeInteger(stamp) || stamp < 0)) throw new Error("外部日历配置无效");
+  return { values: values as Record<string, unknown>, stamps: stamps as Record<string, number> };
+}
+
+export function decodeCloud(text: string): { view: CloudView; device: string | null; savedAt: number | null; calendars?: DesktopCalendars } | null {
   if (new TextEncoder().encode(text).length > MAX_BYTES) throw new SyncError("remote", "云端文件超过 20 MB，已停止同步");
   const clean = text.replace(/^\uFEFF/, "").trim();
   if (!clean) return null;
@@ -64,14 +74,19 @@ export function decodeCloud(text: string): { view: CloudView; device: string | n
     // Validate all records before merging, but keep the wire values (including optional
     // and future fields) byte-semantically intact, avoiding needless Git commits.
     readDocument(JSON.stringify({ ...file.data, version: 1, settings: undefined, holidays: {} }));
-    return { view: prune(cloudView(file.data)), device: typeof file.device === "string" ? file.device : null,
+    return { view: prune(cloudView(file.data)), calendars: desktopCalendars(file.data, file.data.meta), device: typeof file.device === "string" ? file.device : null,
       savedAt: Number.isSafeInteger(file.savedAt) ? file.savedAt : null };
   } catch (e) {
     throw new SyncError("remote", (e instanceof Error && !(e instanceof SyntaxError) ? e.message : "云端文件已损坏") + "；没有覆盖云端文件");
   }
 }
-export function encodeCloud(view: CloudView, device: string, savedAt = Date.now()) {
-  const text = JSON.stringify({ app: "FluentCal", format: 1, device, savedAt, data: cloudView(view) });
+export function encodeCloud(view: CloudView, device: string, savedAt = Date.now(), calendars?: DesktopCalendars) {
+  const data = cloudView(view);
+  if (calendars) {
+    Object.assign(data, { calendarProfiles: calendars.values });
+    Object.assign(data.meta!, { calendarProfiles: calendars.stamps });
+  }
+  const text = JSON.stringify({ app: "FluentCal", format: 1, device, savedAt, data });
   if (new TextEncoder().encode(text).length > MAX_BYTES) throw new SyncError("config", "同步数据超过 20 MB，请减少历史任务");
   return text;
 }
@@ -106,7 +121,7 @@ export async function syncRound(store: SyncStore, remote: Remote, device: string
       return { view: merged, remoteDevice, remoteSavedAt };
     const at = Date.now();
     try {
-      await remote.put(encodeCloud(merged, device, at), file);
+      await remote.put(encodeCloud(merged, device, at, decoded?.calendars), file);
       return { view: merged, remoteDevice: device, remoteSavedAt: at };
     } catch (e) {
       if (!(e instanceof SyncError) || e.kind !== "conflict") throw e;

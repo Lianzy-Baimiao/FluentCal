@@ -13,6 +13,7 @@ pub struct WebDav {
     folders: Vec<String>,
     file: String,
     auth: String,
+    strict: bool,
 }
 
 impl WebDav {
@@ -32,7 +33,17 @@ impl WebDav {
             folders.push(format!("{url}/"));
         }
         let auth = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{password}", user.trim())));
-        Ok(WebDav { http, folders, file: format!("{url}/{}", super::FILE_NAME), auth })
+        Ok(WebDav { http, folders, file: format!("{url}/{}", super::FILE_NAME), auth, strict: false })
+    }
+
+    pub(crate) fn select_calendar(&mut self, suffix: &str) -> Result<(), SyncError> {
+        let local_test = cfg!(test) && self.file.starts_with("http://127.0.0.1:");
+        if (!self.file.starts_with("https://") && !local_test) || self.file.contains(['?', '#']) {
+            return Err(SyncError::config(tr("多机日历同步需要 HTTPS 和支持条件写入的 WebDAV 服务。")));
+        }
+        self.file.push_str(suffix);
+        self.strict = true;
+        Ok(())
     }
 
     fn send(&self, method: &str, url: &str, extra: &[(&str, String)], body: Option<Vec<u8>>) -> Result<Resp, SyncError> {
@@ -86,10 +97,14 @@ impl Remote for WebDav {
     }
 
     fn put(&mut self, bytes: &[u8], base: Option<&Rev>) -> Result<Rev, SyncError> {
+        if self.strict && base.is_some_and(|rev| !rev.etag.as_deref().is_some_and(strong)) {
+            return Err(SyncError::config(tr("多机日历同步需要 HTTPS 和支持条件写入的 WebDAV 服务。")));
+        }
         let mut guard_new = base.is_none();
         let mut made_folders = false;
         for _ in 0..3 {
-            let mut cond = vec![("Content-Type", "application/json; charset=utf-8".to_owned())];
+            let mime = if self.strict { "application/octet-stream" } else { "application/json; charset=utf-8" };
+            let mut cond = vec![("Content-Type", mime.to_owned())];
             match base.and_then(|b| b.etag.clone()) {
                 // A weak ETag can't be used with If-Match; the round's fetch is the check then.
                 Some(e) if !e.starts_with("W/") => cond.push(("If-Match", e)),
@@ -99,7 +114,7 @@ impl Remote for WebDav {
             let r = self.send("PUT", &self.file, &cond, Some(bytes.to_vec()))?;
             match r.status {
                 200..=299 => return Ok(Rev { etag: etag(&r), ..Rev::default() }),
-                412 if base.is_some() => return Err(SyncError::conflict()),
+                412 if base.is_some() || self.strict => return Err(SyncError::conflict()),
                 412 => {
                     // Created by someone else just now, or a server that mishandles If-None-Match.
                     match self.fetch(None)? {
@@ -119,4 +134,9 @@ impl Remote for WebDav {
         }
         Err(SyncError::server(tr("无法上传到服务器")))
     }
+}
+
+pub(crate) fn strong(tag: &str) -> bool {
+    tag.len() > 2 && tag.starts_with('"') && tag.ends_with('"')
+        && tag[1..tag.len() - 1].bytes().all(|byte| byte.is_ascii_graphic() && byte != b'"')
 }

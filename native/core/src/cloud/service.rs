@@ -86,17 +86,32 @@ impl Config {
 }
 
 pub fn make_remote(cfg: &Config, timeout: Duration) -> Result<Box<dyn Remote>, SyncError> {
+    remote_file(cfg, timeout, None)
+}
+
+pub(crate) fn calendar_remote(cfg: &Config, id: &str) -> Result<Box<dyn Remote>, SyncError> {
+    if !cfg.active() || id.len() != 36 || !id.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit()) {
+        return Err(SyncError::config(tr("请先开启 WebDAV、GitHub 或 Gitee 设备同步。")));
+    }
+    remote_file(cfg, TIMEOUT, Some(&format!(".calendar-{id}.bin")))
+}
+
+fn remote_file(cfg: &Config, timeout: Duration, suffix: Option<&str>) -> Result<Box<dyn Remote>, SyncError> {
     let http = Http::new(&cfg.proxy, timeout)?;
     let missing = |what: &str| SyncError::auth(trf("还没有填写{0}", &[format!("{}", what)]));
     Ok(match cfg.provider.as_ref().ok_or_else(|| SyncError::config(tr("还没有选择同步方式")))? {
         Provider::WebDav { url, user, folder } => {
             let pw = secrets::get("webdav").ok_or_else(|| missing(tr("密码")))?;
-            Box::new(WebDav::new(http, url, user, &pw, folder)?)
+            let mut remote = WebDav::new(http, url, user, &pw, folder)?;
+            if let Some(suffix) = suffix { remote.select_calendar(suffix)?; }
+            Box::new(remote)
         }
         Provider::Git { site, repo, branch, path } => {
             let (flavor, api) = if site == "gitee" { (Flavor::Gitee, GITEE_API) } else { (Flavor::GitHub, GITHUB_API) };
             let token = secrets::get(site).ok_or_else(|| missing(" Token"))?;
-            Box::new(Git::new(http, flavor, api, repo, branch, path, &token)?)
+            let mut remote = Git::new(http, flavor, api, repo, branch, path, &token)?;
+            if let Some(suffix) = suffix { remote.select_calendar(suffix); }
+            Box::new(remote)
         }
     })
 }

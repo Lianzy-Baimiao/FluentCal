@@ -17,6 +17,10 @@ ureq = { version = "3.5.0", default-features = false, features = ["native-tls-no
 base64 = "0.23.1"
 aes-gcm = "0.10.3"
 getrandom = "0.3.4"
+sha2 = "0.10.9"
+url = "2.5.8"
+roxmltree = "0.21.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # The small HTTP/1.1 server of src/httpd.rs: reading request heads, and the date of an answer.
 httparse = "1.10.1"
 httpdate = "1.0.3"
@@ -27,6 +31,8 @@ windows = { version = "0.62.2", features = [
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
     "Win32_System_SystemInformation",
+    "Win32_System_Time",
 ] }
 tyme4rs = "1.5.0"

@@ -14,6 +14,29 @@ Unicode true
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}"
 !define MSGCLASS "com.fluentcal.desktop-sic"
 
+!ifdef GOOGLE_DESKTOP
+  !ifdef GOOGLE_ICS_ONLY
+    !error "Conflicting Google Calendar installer options."
+  !endif
+  !system '"${EXE}" --check-google-desktop "${GOOGLE_DESKTOP}"' = 0
+!else
+  !ifndef GOOGLE_ICS_ONLY
+    !error "Provide a validated GOOGLE_DESKTOP file or explicitly select GOOGLE_ICS_ONLY."
+  !endif
+!endif
+
+!ifdef MICROSOFT_CLIENT_ID
+  !ifdef MICROSOFT_ICS_ONLY
+    !error "Conflicting Outlook installer options."
+  !endif
+  !system '"${EXE}" --check-microsoft-client "${MICROSOFT_CLIENT_ID}"' = 0
+!else
+  !ifndef MICROSOFT_ICS_ONLY
+    !error "Provide a validated MICROSOFT_CLIENT_ID or explicitly select MICROSOFT_ICS_ONLY."
+  !endif
+  !system '"${EXE}" --check-microsoft-client' = 2
+!endif
+
 Name "${NAME}"
 OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\${NAME}"
@@ -71,6 +94,9 @@ Section "FluentCal"
   !insertmacro CloseRunning
   SetOutPath "$INSTDIR"
   File "/oname=fluentcal.exe" "${EXE}"
+  !ifdef GOOGLE_DESKTOP
+    File "/oname=google-desktop.json" "${GOOGLE_DESKTOP}"
+  !endif
   ; 0.2's WebView2 loader: this version has no WebView2, and RMDir would leave it behind.
   Delete "$INSTDIR\WebView2Loader.dll"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -91,6 +117,7 @@ SectionEnd
 Section "Uninstall"
   !insertmacro CloseRunning
   Delete "$INSTDIR\fluentcal.exe"
+  Delete "$INSTDIR\google-desktop.json"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
   RMDir "$INSTDIR"

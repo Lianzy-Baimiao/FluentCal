@@ -95,7 +95,9 @@ pub fn build(local: PathBuf) -> Result<App, String> {
     let on_status: fluentcal_core::cloud::service::StatusListener = Box::new(|s| {
         let s = s.clone();
         post(move |app| {
+            let activated = s.enabled && !app.sync.enabled;
             app.sync = s;
+            if activated { app.publish_calendars(); }
             app.desk_refresh_status();
             app.settings_refresh();
         });
@@ -138,6 +140,7 @@ pub fn build(local: PathBuf) -> Result<App, String> {
         store,
         cloud,
         sync: Default::default(),
+        external: crate::windows::settings::external::State::load(&local),
         doc,
         sys,
         tokens,
@@ -185,6 +188,7 @@ pub fn init(app: &mut App, headless: bool) {
     }
     seed_if_first_run(app);
     startup_notice(app);
+    app.publish_calendars();
     events::auto_postpone(app);
     app.schedule_reminders();
 }
@@ -194,6 +198,7 @@ pub fn init(app: &mut App, headless: bool) {
 fn startup_notice(app: &mut App) {
     let mut text = app.data_dir.missing.as_ref().map(|m| trf("找不到数据文件夹 {0}（同步盘未启动？），本次使用本机默认文件夹。", &[format!("{}", m)])).unwrap_or_default();
     if let Some(r) = app.store.take_recovered() {
+        app.external.recovered = true;
         text = if r == "last-saved.json" {
             tr("数据文件已损坏，已恢复到最后一次保存的内容。").to_owned()
         } else if !r.is_empty() {
@@ -229,6 +234,7 @@ fn start_platform(app: &mut App, id: &str) {
         t
     };
     app.timers = vec![
+        every(10_000, App::external_tick),
         every(30_000, events::tick),
         every(30 * 60_000, |app| app.schedule_reminders()),
         every(6 * 3_600_000, |app| events::update_holidays(app, false)),
