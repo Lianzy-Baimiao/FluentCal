@@ -29,3 +29,9 @@
 | `FluentCal_0.3.38_x64-setup.exe` | `816eefa17483dedb4ba1bd3d0abdb744b920a04c3515d32e33fbe8092dbf24c1` |
 | `FluentCal-Desktop-0.3.38.exe` | `a3c850fcb0afbba83a1f3278b4392e54fb985066c52a8ac46ec136d09d69181b` |
 | `FluentCal_0.3.38.0_x64.msix`（送审包） | `90b843e0ec1e65f54824537deba320a371528c87514634a2dd74a090d1ab4944` |
+
+## 发布记录
+
+[GitHub Release v0.3.38](https://github.com/Lianzy-Baimiao/FluentCal/releases/tag/v0.3.38) 对应提交 `6409a26`。安装包、独立 EXE 和两份校验文件均已核对 GitHub 返回的 SHA-256。原生与同步相关测试通过 99 项，另有 2 项真实云服务测试按默认设置跳过。前端 238 项测试、类型检查和三语言翻译检查通过。
+
+2026 年 12 月 13 日，微软商店接受 `0.3.38.0` 的认证提交，编号为 Submission 23（`1152921505702695983`）。程序包已通过验证，简体中文、繁体中文和英文更新说明已经保存并回读核对。提交时处于预处理阶段，沿用通过认证后立即发布的设置。上架状态以 [Microsoft Store](https://apps.microsoft.com/detail/9NTT06453DG5) 为准。
