@@ -1,0 +1,12 @@
+title: FluentCal
+url: https://lianzy-baimiao.github.io
+baseurl: /FluentCal
+repository: Lianzy-Baimiao/FluentCal
+exclude:
+  - "*.md"
+  - store
+  - screenshots/android-agenda.png
+  - screenshots/settings-appearance.png
+  - screenshots/settings-sync.png
+  - screenshots/web-phone-list.png
+  - screenshots/web-phone-month.png

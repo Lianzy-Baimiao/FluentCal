@@ -1,0 +1,30 @@
+---
+layout: site
+---
+{% assign repo = 'https://github.com/' | append: site.repository %}
+<div class="hero">
+  <div class="wrap">
+    <h1>{{ page.headline }}</h1>
+    <p class="intro">{{ page.intro }}</p>
+    <div class="actions">
+      <a class="primary" href="https://apps.microsoft.com/store/detail/9NTT06453DG5?cid=DevShareMCLPCB"><span class="windows" aria-hidden="true"></span>Microsoft Store</a>
+      <a class="installer" href="{{ repo }}/releases/latest">{{ page.installer }} <span aria-hidden="true">↓</span></a>
+    </div>
+    <p class="platform">{{ page.requirements }} <a href="{{ repo }}/releases/tag/android-latest">{{ page.android }} ↗</a></p>
+    <fieldset class="preview">
+      <legend>{{ page.views }}</legend>
+      <input type="radio" name="view" id="month" checked>
+      <label for="month">{{ page.month }}</label>
+      <input type="radio" name="view" id="gantt">
+      <label for="gantt">{{ page.gantt }}</label>
+      <input type="radio" name="view" id="dark">
+      <label for="dark">{{ page.dark }}</label>
+      <div class="screens">
+        <a class="month" href="screenshots/month-light.png"><img src="screenshots/month-light.png" width="2080" height="1280" alt="FluentCal · {{ page.month }}"></a>
+        <a class="gantt" href="screenshots/gantt.png"><img src="screenshots/gantt.png" width="2080" height="1096" alt="FluentCal · {{ page.gantt }}" loading="lazy"></a>
+        <a class="dark" href="screenshots/month-dark.png"><img src="screenshots/month-dark.png" width="1760" height="1280" alt="FluentCal · {{ page.dark }}" loading="lazy"></a>
+      </div>
+    </fieldset>
+  </div>
+</div>
+<div class="wrap details">{{ content }}</div>
