@@ -16,7 +16,7 @@ struct T {
 }
 
 #[test]
-fn desktop_shows_multiline_task_titles_on_one_line() {
+fn desktop_normalizes_pasted_line_breaks_without_editing_titles() {
     let today = fluentcal_core::date::today();
     let raw = "发布  v2\r\n\r\n  检查\r接口\n数据\u{85}说明\u{2028}甲\u{2029}乙\u{b}丙\u{c}丁";
     let label = "发布  v2 检查 接口 数据 说明 甲 乙 丙 丁";
@@ -53,6 +53,110 @@ fn desktop_shows_multiline_task_titles_on_one_line() {
     editor.invoke_save();
     settle();
     assert_eq!(with(|a| a.store.snapshot()["tasks"]["target"]["title"].clone()).unwrap(), raw);
+}
+
+#[test]
+fn smart_wrap_tracks_available_width_and_height() {
+    use fluentcal_core::date::{add_days, start_of_week, today};
+    let monday = start_of_week(&today(), 1);
+    let title = "和客户确认周四会议安排";
+    let tasks = [
+        json!({"title": title, "start": monday}),
+        json!({"title": "纪要", "start": monday}),
+        json!({"title": "检查明天的会议", "start": add_days(&monday, 1)}),
+        json!({"title": "检查明天的资料", "start": add_days(&monday, 2), "time":"10:30"}),
+    ];
+    let desk = start("wrap-size", Some(doc_with(&tasks, json!({
+        "calendar":{"view":"weeks", "weeksRows":4, "weeksPast":0}, "tasks":{"autoPostpone":false}
+    }))));
+    let chip = |title: &str| desk.w.get_weeks().iter().find_map(|week| week.chips.iter().find(|chip| chip.title == title)).unwrap();
+    let resize = |width, height| {
+        desk.w.window().set_size(slint::LogicalSize::new(width, height));
+        settle();
+    };
+    let change = |patch| {
+        with(|app| app.patch_settings(patch)).unwrap();
+        settle();
+    };
+    assert!(chip(title).wrapped);
+    assert!(!chip("检查明天的会议").wrapped);
+    assert!(chip("检查明天的资料").wrapped, "time takes space before the title");
+    assert_eq!(chip("纪要").lane, 2);
+    let item = desk.find(title);
+    let below = desk.find("纪要");
+    assert_eq!(item.size().height, below.size().height + desk.w.get_lane_step());
+    assert!(item.absolute_position().y + item.size().height <= below.absolute_position().y);
+    resize(1400.0, 640.0);
+    assert!(!chip(title).wrapped);
+    assert_eq!(chip("纪要").lane, 1);
+    resize(880.0, 435.0);
+    assert_eq!(desk.w.get_capacity(), 2);
+    assert!(!chip(title).wrapped && chip("检查明天的资料").wrapped);
+    resize(880.0, 640.0);
+    assert!(chip(title).wrapped);
+    change(json!({"calendar":{"sidebar":true}}));
+    assert!(chip("检查明天的会议").wrapped);
+    change(json!({"calendar":{"sidebar":false}}));
+    assert!(!chip("检查明天的会议").wrapped);
+    change(json!({"desk":{"fontScale":130}}));
+    assert!(chip("检查明天的会议").wrapped);
+    change(json!({"calendar":{"titleWrapMode":"single"}}));
+    assert!(desk.w.get_weeks().iter().all(|week| week.chips.iter().all(|chip| !chip.wrapped)));
+    assert_eq!(chip("纪要").lane, 1);
+    assert_eq!(with(|app| app.store.snapshot()["settings"]["calendar"]["titleWrapMode"].clone()).unwrap(), "single");
+    change(json!({"calendar":{"titleWrapMode":"smart"}}));
+    assert!(chip(title).wrapped);
+}
+
+#[test]
+fn smart_wrap_preserves_visible_tasks_with_equal_or_fitted_rows() {
+    use fluentcal_core::date::{add_days, start_of_week, today};
+    let monday = start_of_week(&today(), 1);
+    let mut tasks = vec![json!({"title":"单独一条很长的任务需要换行", "start":monday})];
+    for number in 0..26 {
+        tasks.push(json!({"title":format!("同一天需要完成的繁忙任务 {number}"), "start":add_days(&monday, 1)}));
+    }
+    let desk = start("wrap-count", Some(doc_with(&tasks, json!({
+        "calendar":{"view":"weeks", "weeksRows":4, "weeksPast":0}, "tasks":{"autoPostpone":false}
+    }))));
+    let layout = |fit, mode: &str| {
+        with(|app| app.patch_settings(json!({"calendar":{"fitRows":fit, "titleWrapMode":mode}}))).unwrap();
+        settle();
+        let week = desk.w.get_weeks().row_data(0).unwrap();
+        assert!(week.more.row_data(1).unwrap() > 0, "fit={fit}, mode={mode}, capacity={}, visible={}, row height={}", desk.w.get_capacity(), week.chips.row_count(), week.row_h);
+        assert!(week.chips.iter().filter(|chip| chip.col == 1).all(|chip| !chip.wrapped));
+        assert_eq!(week.chips.iter().find(|chip| chip.col == 0).unwrap().wrapped, mode == "smart");
+        (week.chips.iter().map(|chip| chip.key).collect::<Vec<_>>(), week.more.iter().collect::<Vec<_>>(), week.more_lane.iter().collect::<Vec<_>>(), week.row_h)
+    };
+    for fit in [false, true] {
+        assert_eq!(layout(fit, "single"), layout(fit, "smart"));
+    }
+}
+
+#[test]
+fn smart_wrap_keeps_month_tooltips_checkbox_and_quick_add() {
+    let today = fluentcal_core::date::today();
+    let title = "提交完整的项目报告并跟进所有尚待确认的修改意见";
+    let desk = start_tip_test("wrap-interactions", doc_with(&[json!({"title":title, "start":today})], json!({})));
+    let wrapped = || desk.w.get_weeks().iter().any(|week| week.chips.iter().any(|chip| chip.title == title && chip.wrapped));
+    assert!(wrapped());
+    let item = desk.find(title);
+    hover_tip(&desk, &item);
+    assert_eq!(desk.w.global::<fluentcal_app::Tip>().get_text().lines().next(), Some(title));
+    desk.click_at(desk.at(&item, 9.0, item.size().height / 2.0));
+    tip_advance(200);
+    assert_eq!(desk.task(title)["done"], true);
+    assert!(wrapped());
+    with(|app| app.desk_quick_add(&today)).unwrap();
+    tip_advance(200);
+    assert!(!wrapped());
+    assert_eq!(desk.w.get_quick_add_date(), today);
+    with(|app| app.desk_quick_add_close()).unwrap();
+    tip_advance(200);
+    assert!(wrapped());
+    with(|app| app.desk_set_view("list")).unwrap();
+    tip_advance(200);
+    assert!(!desk.w.get_list_rows().iter().find(|row| row.chip.title == title).unwrap().chip.wrapped);
 }
 
 fn task_note_tip_source() -> String {
@@ -634,6 +738,25 @@ fn doc_with(tasks: &[Value], settings: Value) -> Value {
     s["holidays"] = json!({ "autoUpdate": false });
     json!({ "version": 1, "tasks": m, "groups": {}, "dayMarks": {}, "holidays": {}, "settings": s })
 }
+#[test]
+fn repeated_autostart_keeps_settings_closed_but_manual_launch_opens_them() {
+    use fluentcal_app::{platform::msgwin::MsgEvent, shell::events::on_msg};
+
+    let desk = start("repeated-autostart", Some(doc_with(&[], json!({}))));
+    assert!(desk.w.window().is_visible());
+    assert!(with(|app| app.settings_win.is_none()).unwrap());
+
+    let exe = r"C:\Program Files\FluentCal\fluentcal.exe";
+    with(|app| on_msg(app, MsgEvent::SecondInstance(vec![exe.into(), "--autostart".into()]))).unwrap();
+    settle();
+    assert!(with(|app| app.settings_win.is_none()).unwrap(), "a repeated login launch opened Settings");
+    assert!(desk.w.window().is_visible());
+
+    with(|app| on_msg(app, MsgEvent::SecondInstance(vec![exe.into()]))).unwrap();
+    settle();
+    assert!(with(|app| app.settings_win.as_ref().is_some_and(|settings| settings.window.window().is_visible())).unwrap());
+}
+
 #[test]
 fn first_run_seeds_sample_data() {
     let t = start("seed", None);

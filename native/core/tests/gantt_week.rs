@@ -2,7 +2,7 @@
 use fluentcal_core::gantt::*;
 use fluentcal_core::model::{Freq, Group, RepeatRule, Task};
 use fluentcal_core::recur::occurrences;
-use fluentcal_core::week::layout_week;
+use fluentcal_core::week::{layout_week, WeekLayout};
 use std::collections::BTreeMap;
 
 fn mk(id: &str, start: &str, end: &str) -> Task {
@@ -100,6 +100,81 @@ fn week_layout_lanes_overflow_and_clipping() {
     let both: Vec<_> = [&a, &b].iter().flat_map(|t| occurrences(t, WEEK, "2026-11-01", 400)).collect();
     let l = layout_week(WEEK, both, None, true);
     assert_eq!(l.chips.iter().map(|c| c.occ.task.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+}
+
+#[test]
+fn smart_wrap_shares_spare_lanes_in_task_order() {
+    let tasks = [mk("first", WEEK, WEEK), mk("second", WEEK, WEEK), mk("short", WEEK, WEEK)];
+    let layout = |capacity| {
+        let mut week = week_with(&tasks, capacity);
+        week.wrap_titles([capacity; 7], |chip| chip.occ.task.id != "short");
+        week.chips.iter().filter(|chip| chip.visible).map(|chip| (chip.lane, chip.wrapped)).collect::<Vec<_>>()
+    };
+    assert_eq!(layout(3), [(0, false), (1, false), (2, false)]);
+    assert_eq!(layout(4), [(0, true), (2, false), (3, false)]);
+    assert_eq!(layout(5), [(0, true), (2, true), (4, false)]);
+}
+
+fn week_with(tasks: &[Task], capacity: usize) -> WeekLayout<'_> {
+    let occs = tasks.iter().flat_map(|task| occurrences(task, WEEK, "2026-11-01", 400)).collect();
+    layout_week(WEEK, occs, Some(capacity), true)
+}
+
+#[test]
+fn smart_wrap_checks_every_day_of_bars_and_joined_series() {
+    let tuesday = "2026-10-27";
+    for repeat in [None, Some(RepeatRule { freq: Some(Freq::Daily), ..Default::default() })] {
+        let count = if repeat.is_some() { 3 } else { 1 };
+        let tasks = [Task { repeat, ..mk("bar", WEEK, "2026-10-28") }, mk("short", tuesday, tuesday)];
+        for capacity in [2, 3] {
+            let mut week = week_with(&tasks, capacity);
+            week.wrap_titles([capacity; 7], |chip| chip.occ.task.id == "bar");
+            let bars: Vec<_> = week.chips.iter().filter(|chip| chip.occ.task.id == "bar").collect();
+            assert_eq!(bars.len(), count);
+            assert!(bars.iter().all(|chip| chip.visible && chip.lane == 0 && chip.wrapped == (capacity == 3)));
+            assert_eq!(week.chips.last().unwrap().lane, capacity - 1);
+        }
+    }
+}
+
+#[test]
+fn smart_wrap_preserves_visible_tasks_and_more_buttons() {
+    use fluentcal_core::date::add_days;
+    use std::collections::BTreeSet;
+
+    let mut tasks = vec![mk("bar", WEEK, "2026-10-27"), mk("overlap", "2026-10-27", "2026-10-29"), mk("end", "2026-10-29", "2026-10-30")];
+    for column in 0..7 {
+        let day = add_days(WEEK, column);
+        for number in 0..column {
+            tasks.push(mk(&format!("{column}-{number}"), &day, &day));
+        }
+    }
+    for capacity in 1..=8 {
+        let original = week_with(&tasks, capacity);
+        for mask in 0..128 {
+            let mut week = original.clone();
+            week.wrap_titles([capacity; 7], |chip| mask & (1 << chip.col) != 0);
+            assert_eq!(week.overflow, original.overflow);
+            assert_eq!(week.overflow_lane, original.overflow_lane);
+            let mut occupied = BTreeSet::new();
+            for column in 0..7 {
+                if week.overflow[column] > 0 {
+                    occupied.insert((column, week.overflow_lane[column]));
+                }
+            }
+            assert_eq!(week.chips.len(), original.chips.len());
+            for (chip, before) in week.chips.iter().zip(&original.chips) {
+                assert_eq!((&chip.key, chip.visible), (&before.key, before.visible));
+                if chip.visible {
+                    for column in chip.col..chip.col + chip.span {
+                        for lane in chip.lane..=chip.lane + usize::from(chip.wrapped) {
+                            assert!(lane < capacity && occupied.insert((column, lane)), "{capacity} lanes, {mask}, {chip:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -91,6 +91,7 @@ section!(Calendar {
     /// Busy weeks get taller rows and quiet ones shorter, in the month and multi-week views
     /// (GitHub #6); off: equal rows.
     fit_rows: bool = false,
+    title_wrap_mode: String = "smart".into(),
     /// The column of to-dos without a day, left of the month and multi-week views (GitHub #7).
     sidebar: bool = false,
     /// Where the to-do column takes its room: "inline" = beside the calendar inside the

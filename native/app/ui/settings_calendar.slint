@@ -6,9 +6,9 @@ import { Button, ButtonVariant, ButtonSize } from "controls.slint";
 import { Toggle, Checkbox } from "forms.slint";
 import { Select, NumberBox, TextBox, Fluent } from "inputs.slint";
 import { ColorSwatches } from "menu.slint";
+import { TipArea } from "overlay.slint";
 import { SettingsGroup, SettingsCard } from "cards.slint";
-import { SetState } from "settings_state.slint";
-import { Fluent } from "inputs.slint";
+import { SetState, SGroup } from "settings_state.slint";
 
 // One of the 休息日 chips (0.2's .settings .chips button).
 component DayChip inherits Rectangle {
@@ -74,6 +74,17 @@ export component CalendarPage inherits VerticalLayout {
             title: @tr("行高随任务多少调整");
             description: @tr("任务多的一周行更高，任务少的一周更矮（月视图和多周视图）");
             Toggle { checked: SetState.calendar.fit-rows; toggled(v) => { SetState.set-bool("calendar.fitRows", v); } }
+        }
+        SettingsCard {
+            icon: Glyph.list;
+            title: @tr("任务标题显示");
+            description: @tr("月视图和多周视图有空位时，长标题可显示两行，不减少可见任务数量。悬停可查看完整标题。");
+            Select {
+                width: 150px;
+                value: SetState.calendar.title-wrap-mode;
+                options: [{ value: "smart", label: @tr("智能换行") }, { value: "single", label: @tr("单行显示") }];
+                selected(v) => { SetState.set-str("calendar.titleWrapMode", v); }
+            }
         }
         SettingsCard {
             icon: Glyph.list;
@@ -206,42 +217,117 @@ export component CalendarPage inherits VerticalLayout {
         SettingsCard {
             icon: Glyph.flag;
             title: @tr("手工标记的倒数日");
-            description: @tr("与勾选分组的任务合并显示，同一任务只出现一次");
+            description: @tr("将手工标记的任务计入桌面倒计时；同一任务只出现一次");
             Toggle { checked: SetState.calendar.countdown-marked; toggled(v) => { SetState.set-bool("calendar.countdownMarked", v); } }
         }
         SettingsCard { icon: Glyph.calendar; title: @tr("法定假期"); description: ""; Toggle { checked: SetState.calendar.holiday-countdown; toggled(v) => { SetState.set-bool("calendar.holidayCountdown", v); } } }
         SettingsCard { icon: Glyph.flag; title: @tr("普通节日"); description: ""; Toggle { checked: SetState.calendar.countdown-festival; toggled(v) => { SetState.set-bool("calendar.countdownFestival", v); } } }
         SettingsCard { icon: Glyph.calendar-day; title: @tr("节气"); description: ""; Toggle { checked: SetState.calendar.countdown-term; toggled(v) => { SetState.set-bool("calendar.countdownTerm", v); } } }
-        for g in SetState.groups: SettingsCard {
-            title: g.name;
-            description: g.desc;
-            Checkbox { text: g.id == "" ? @tr("未分组") : g.name; checked: g.countdown; accessible-label: @tr("倒计时分组：{0}", g.name); toggled(v) => { SetState.action-arg("countdown-group", g.id); } }
-        }
     }
 }
 
 // A group's card: name box (saved on Enter / leaving it), colour, delete.
-component GroupCard inherits SettingsCard {
-    in property <bool> show-card: true;
-    in property <string> gid;
-    in property <string> gname;
-    in property <string> gcolor;
-    property <string> draft: gname;
-    visible: root.show-card;
-    title: gname;
-    if root.gid != "": TextBox {
-        width: 160px;
-        text <=> root.draft;
-        placeholder: root.gname;
-        accepted(v) => { SetState.set-group-name(root.gid, v); }
-        focus-changed(f) => {
-            if !f {
-                SetState.set-group-name(root.gid, root.draft);
+component GroupCard inherits Rectangle {
+    in property <SGroup> group;
+    private property <bool> ungrouped: group.id == "";
+    border-radius: Theme.radius-control;
+    border-width: 1px;
+    border-color: Theme.c.card-stroke;
+    background: Theme.c.card-fill;
+    accessible-role: groupbox;
+    accessible-label: group.name;
+    accessible-description: group.desc;
+    VerticalLayout {
+        padding-left: 17px;
+        padding-right: 17px;
+        padding-top: 12px;
+        padding-bottom: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 16px;
+            cross-axis-alignment: center;
+            Rectangle {
+                min-width: 0;
+                horizontal-stretch: 1;
+                height: 33px;
+                if root.ungrouped: Text {
+                    x: 12px;
+                    width: parent.width - 12px;
+                    height: parent.height;
+                    text: root.group.name;
+                    color: Theme.c.text-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if !root.ungrouped: TipArea {
+                    tip: name-box.elided ? root.group.name : "";
+                    name-box := TextBox {
+                        width: parent.width;
+                        elide-when-idle: true;
+                        text: root.group.name;
+                        placeholder: root.group.name;
+                        accessible-label: @tr("分组名称");
+                        changed placeholder => { self.text = self.placeholder; }
+                        function save() {
+                            let name = Fluent.trim(self.text);
+                            self.text = name == "" ? root.group.name : name;
+                            if self.text != root.group.name {
+                                SetState.set-group-name(root.group.id, self.text);
+                            }
+                        }
+                        accepted(v) => { self.save(); }
+                        escape => { self.text = root.group.name; }
+                        focus-changed(f) => { if !f { self.save(); } }
+                    }
+                }
+            }
+            Checkbox {
+                horizontal-stretch: 0;
+                text: @tr("计入桌面倒计时");
+                checked: root.group.countdown;
+                accessible-label: @tr("倒计时分组：{0}", root.group.name);
+                toggled(v) => { SetState.action-arg("countdown-group", root.group.id); }
+            }
+            Text {
+                text: root.group.desc;
+                color: Theme.c.text-secondary;
+                font-size: 12px;
+                horizontal-alignment: right;
+                width: max(68px, self.preferred-width);
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            height: 32px;
+            cross-axis-alignment: center;
+            ColorSwatches {
+                horizontal-stretch: 0;
+                colors: SetState.task-swatches;
+                value: root.group.color;
+                allow-none: root.ungrouped;
+                custom: true;
+                custom-value: Fluent.custom-value(self.value, SetState.task-swatches);
+                custom-color: Fluent.hex-color(self.custom-value);
+                custom-fg: Fluent.text-on(self.custom-value, Theme.c.solid-base);
+                size: 18px;
+                picked(v) => {
+                    if root.ungrouped {
+                        SetState.set-str("calendar.ungroupedColor", v);
+                    } else {
+                        SetState.set-group-color(root.group.id, v);
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.ungrouped: Button {
+                variant: ButtonVariant.subtle;
+                size: ButtonSize.icon;
+                icon: Glyph.delete;
+                tip: @tr("删除分组 ") + root.group.name;
+                clicked => { SetState.action-arg("delete-group", root.group.id); }
             }
         }
     }
-    if root.gid != "": ColorSwatches { colors: SetState.task-swatches; value: root.gcolor; custom: true; custom-value: Fluent.custom-value(root.gcolor, SetState.task-swatches); custom-color: Fluent.hex-color(root.gcolor); custom-fg: Fluent.text-on(root.gcolor, Theme.c.solid-base); size: 18px; picked(v) => { SetState.set-group-color(root.gid, v); } }
-    if root.gid != "": Button { variant: ButtonVariant.subtle; size: ButtonSize.icon; icon: Glyph.delete; tip: @tr("删除分组 ") + root.gname; clicked => { SetState.action-arg("delete-group", root.gid); } }
 }
 
 export component GanttPage inherits VerticalLayout {
@@ -278,8 +364,7 @@ export component GanttPage inherits VerticalLayout {
 export component GroupsPage inherits VerticalLayout {
     property <string> new-name;
     SettingsGroup {
-        SettingsCard { icon: Glyph.group; title: @tr("未分组"); description: SetState.ungrouped-count; ColorSwatches { colors: SetState.task-swatches; value: SetState.ungrouped-color; allow-none: true; custom: true; custom-value: Fluent.custom-value(self.value, SetState.task-swatches); custom-color: Fluent.hex-color(self.custom-value); custom-fg: Fluent.text-on(self.custom-value, Theme.c.solid-base); size: 18px; picked(v) => { SetState.set-str("calendar.ungroupedColor", v); } } }
-        for g in SetState.groups: GroupCard { show-card: g.id != ""; gid: g.id; gname: g.name; gcolor: g.color; description: g.desc; }
+        for g in SetState.groups: GroupCard { group: g; }
         SettingsCard {
             icon: Glyph.add;
             title: @tr("新建分组");

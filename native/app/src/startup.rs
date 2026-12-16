@@ -45,8 +45,8 @@ pub fn main() {
     if args.iter().any(|a| a == "--restart") {
         msgwin::wait_for_exit(&id, 10_000);
     }
-    if !msgwin::claim(&id) {
-        return; // the running instance opens its settings
+    if !msgwin::claim(&id, &args) {
+        return;
     }
     if let Err(e) = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).with_winit_window_attributes_hook(window::attributes).select() {
         return fatal(&trf("无法初始化界面：{0}", &[format!("{}", e)]));

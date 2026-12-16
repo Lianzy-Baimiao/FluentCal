@@ -6,9 +6,10 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:uap11="http://schemas.microsoft.com/appx/manifest/uap/windows10/11"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 desktop rescap">
+  IgnorableNamespaces="uap uap5 uap11 desktop rescap">
   <Identity Name="$IDENTITY_NAME" Publisher="$PUBLISHER" Version="$VERSION" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>FluentCal 桌面日历</DisplayName>
@@ -33,7 +34,7 @@
         Square44x44Logo="assets\Square44x44Logo.png" />
       <Extensions>
         <!-- Start with Windows (settings › 常规 › 开机启动): platform/package.rs -->
-        <uap5:Extension Category="windows.startupTask" Executable="fluentcal.exe" EntryPoint="Windows.FullTrustApplication">
+        <uap5:Extension Category="windows.startupTask" Executable="fluentcal.exe" EntryPoint="Windows.FullTrustApplication" uap11:Parameters="--autostart">
           <uap5:StartupTask TaskId="FluentCalStartup" Enabled="true" DisplayName="FluentCal 桌面日历" />
         </uap5:Extension>
       </Extensions>

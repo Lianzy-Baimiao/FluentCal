@@ -16,6 +16,7 @@ export struct ChipData {
     col: int,
     span: int,
     lane: int,
+    wrapped: bool,
     cont-left: bool,
     cont-right: bool,
     multi-day: bool,
@@ -48,6 +49,36 @@ export global ChipKeys {
     callback menu(ChipData, length, length, length, length);
     // A chip took the focus (the arrow keys then move the selected day, as in 0.2).
     callback focused();
+}
+
+export global ChipMetrics {
+    out property <length> gap: 4px;
+    out property <length> repeat-size: 10px;
+    out property <string> marker: "◆ ";
+    public pure function padding-left(bar: bool) -> length { return bar ? 4px : 3px; }
+    public pure function check-size(fs: float) -> length { return 12px * fs; }
+    public pure function show-time(item: ChipData) -> bool { return item.time != "" && !item.cont-left; }
+    public pure function left(item: ChipData) -> length { return item.cont-left || item.join-left ? 0px : 2px; }
+    public pure function grid-width(item: ChipData, cell: length) -> length {
+        let right = item.join-right ? -Theme.desk.cell-gap : item.cont-right ? 0px : 2px;
+        return item.span * cell + (item.span - 1) * Theme.desk.cell-gap - left(item) - right;
+    }
+}
+
+export component TitleMeasure {
+    in property <ChipData> chip;
+    in property <length> cell-width;
+    property <length> size: 12px * Theme.desk.fs;
+    property <length> available: ChipMetrics.grid-width(chip, cell-width)
+        - ChipMetrics.padding-left(chip.multi-day) - ChipMetrics.check-size(Theme.desk.fs) - 2 * ChipMetrics.gap
+        - (ChipMetrics.show-time(chip) ? time.preferred-width + ChipMetrics.gap : 0px)
+        - (chip.repeat ? ChipMetrics.repeat-size + ChipMetrics.gap : 0px)
+        - (chip.milestone ? marker.preferred-width : 0px);
+    out property <bool> overflows: available >= size && title.preferred-width > available;
+    visible: false;
+    time := Text { text: root.chip.time; font-family: Theme.desk.font-family; font-size: root.size; }
+    marker := Text { text: ChipMetrics.marker; font-family: Theme.desk.font-family; font-size: root.size; }
+    title := Text { text: root.chip.title; font-family: Theme.desk.font-family; font-size: root.size; }
 }
 
 // One task occurrence in a week row: a chip (single day) or a bar (multi-day).
@@ -94,6 +125,7 @@ export component TaskChip inherits Rectangle {
         border-width: 2px; border-color: Theme.c.accent-fill; border-radius: 4px;
     }
     if bar && !chip.done && chip.fill > 0: Rectangle {
+        x: 0;
         width: parent.width * chip.fill;
         height: parent.height;
         background: chip.bar;
@@ -171,13 +203,13 @@ export component TaskChip inherits Rectangle {
         HorizontalLayout {
             width: parent.width;
             height: parent.height;
-            padding-left: bar ? 4px : 3px;
-            padding-right: 4px;
-            spacing: 4px;
+            padding-left: ChipMetrics.padding-left(bar);
+            padding-right: ChipMetrics.gap;
+            spacing: ChipMetrics.gap;
             alignment: start;
             cross-axis-alignment: center;
             check := Rectangle {
-                property <length> s: 12px * fs;
+                property <length> s: ChipMetrics.check-size(fs);
                 width: s;
                 height: s;
                 border-radius: s / 2;
@@ -201,7 +233,7 @@ export component TaskChip inherits Rectangle {
                     double-clicked => { }
                 }
             }
-            if chip.time != "" && !chip.cont-left: GText {
+            if ChipMetrics.show-time(chip): GText {
                 text: chip.time;
                 color: fg;
                 font-size: root.text-size;
@@ -226,7 +258,7 @@ export component TaskChip inherits Rectangle {
                     opacity: chip.done ? (bar ? 0.7 : 0.6) : 1;
                     title-row := HorizontalLayout {
                         if chip.milestone: GText {
-                            text: "◆ ";
+                            text: ChipMetrics.marker;
                             color: bar ? fg : chip.bar;
                             font-size: root.text-size;
                             glow: root.glow;
@@ -236,12 +268,14 @@ export component TaskChip inherits Rectangle {
                             color: fg;
                             font-size: root.text-size;
                             overflow: elide;
+                            two-lines: chip.wrapped;
                             glow: root.glow;
                         }
                     }
-                    if chip.done: Rectangle {
+                    property <bool> two-lines: chip.wrapped && title.preferred-width > title.width;
+                    for line in (chip.done ? (title-box.two-lines ? 2 : 1) : 0): Rectangle {
                         x: 0;
-                        y: round((parent.height / 2 + 0.8px * k) / 1phx) * 1phx;
+                        y: round((parent.height / 2 + (title-box.two-lines ? (line - 0.5) * title.preferred-height / 2 : 0px) + 0.8px * k) / 1phx) * 1phx;
                         width: parent.width;
                         height: max(1px, round(0.9px * k / 1phx) * 1phx);
                         background: fg;
@@ -264,7 +298,7 @@ export component TaskChip inherits Rectangle {
             }
             if chip.repeat: Icon {
                 glyph: Glyph.repeat;
-                size: 10px;
+                size: ChipMetrics.repeat-size;
                 color: fg.transparentize(0.3);
             }
         }

@@ -293,9 +293,9 @@ pub fn push(w: &SettingsWindow, doc: &Doc, info: &Info, local: &Local) {
         week_start: s(&c.week_start.to_string()),
         month_rows: s(&c.month_rows),
         fit_rows: c.fit_rows,
+        title_wrap_mode: s(&c.title_wrap_mode),
         list_group_labels: c.list_group_labels,
         countdown_marked: c.countdown_marked,
-        countdown_groups: model(c.countdown_groups.iter().map(|id| s(id)).collect()),
         bar_days: c.bar_days,
         bar_progress: c.bar_progress,
         bar_done: c.bar_done,
@@ -433,11 +433,15 @@ pub fn push(w: &SettingsWindow, doc: &Doc, info: &Info, local: &Local) {
 
     let groups: Vec<SGroup> = fluentcal_core::groups::summaries(doc)
         .into_iter()
-        .map(|gr| SGroup { countdown: c.countdown_groups.contains(&gr.id), id: s(&gr.id), name: s(&gr.name), color: s(gr.color.as_deref().or_else(|| (!c.ungrouped_color.is_empty()).then_some(c.ungrouped_color.as_str())).unwrap_or("")), desc: s(&trf("{0} 个任务", &[gr.count.to_string()])) })
+        .map(|gr| SGroup {
+            countdown: c.countdown_groups.contains(&gr.id),
+            id: s(&gr.id),
+            name: s(&gr.name),
+            color: s(gr.color.as_deref().unwrap_or(&c.ungrouped_color)),
+            desc: if gr.count == 1 { s(tr("1 个任务")) } else { s(&trf("{0} 个任务", &[gr.count.to_string()])) },
+        })
         .collect();
     update(g.get_groups(), groups, |m| g.set_groups(m));
-    g.set_ungrouped_color(s(&c.ungrouped_color));
-    g.set_ungrouped_count(s(&trf("{0} 个任务", &[fluentcal_core::groups::summaries(doc)[0].count.to_string()])));
     g.set_msg(match &local.msg {
         Some((sev, title, text)) => SMsg { shown: true, severity: *sev, title: s(title), text: s(text) },
         None => SMsg { shown: false, severity: Severity::Info, title: s(""), text: s("") },

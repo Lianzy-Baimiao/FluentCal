@@ -104,6 +104,9 @@ impl T {
 
 impl Drop for T {
     fn drop(&mut self) {
+        if let Some(app) = fluentcal_app::app::uninstall() {
+            app.store.flush();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -385,6 +388,136 @@ fn settings_reach_data_json_and_the_pages() {
     t.g().invoke_navigate("calendar".into());
     assert_eq!(t.g().get_page(), "calendar");
     assert!(!t.g().get_msg().shown);
+}
+
+#[test]
+fn group_cards_keep_names_and_countdown_aligned_at_every_width() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    let mut doc = doc_with(json!({}));
+    let long_name = "MeetingStone_Happy · 多人项目与长期维护计划";
+    doc["groups"] = json!({
+        "preset": {"id":"preset", "name":"FluentCal", "color":"red", "order":1},
+        "custom": {"id":"custom", "name":long_name, "color":"#1267BA", "order":2},
+    });
+    doc["settings"]["calendar"] = json!({"ungroupedColor":"#98452D"});
+    let app = start("group-layout", Some(doc), "groups");
+    let find = |label: &str, role| ElementHandle::find_by_accessible_label(&app.w, label)
+        .find(|element| element.accessible_role() == Some(role)).unwrap_or_else(|| panic!("missing {label}"));
+    let right = |element: &ElementHandle| element.absolute_position().x + element.size().width;
+    let center = |element: &ElementHandle| element.absolute_position().y + element.size().height * 0.5;
+    for width in [760.0, 880.0, 980.0, 1200.0, 760.0] {
+        app.w.window().set_size(slint::LogicalSize::new(width, 700.0));
+        settle();
+        let first = find("倒计时分组：未分组", AccessibleRole::Checkbox);
+        let palettes: Vec<_> = ElementHandle::find_by_accessible_label(&app.w, "颜色")
+            .filter(|element| element.accessible_role() == Some(AccessibleRole::RadioGroup)).collect();
+        assert_eq!(palettes.len(), 3);
+        for (index, name) in ["未分组", "FluentCal", long_name].iter().enumerate() {
+            let card = find(name, AccessibleRole::Groupbox);
+            let check = find(&format!("倒计时分组：{name}"), AccessibleRole::Checkbox);
+            let palette = &palettes[index];
+            let left = card.absolute_position().x + 16.0;
+            let limit = right(&card) - 16.0;
+            assert!(right(&card) <= width && right(&check) <= limit, "{name} at {width}");
+            assert_eq!(first.absolute_position().x, check.absolute_position().x);
+            assert!(palette.absolute_position().x >= left && right(palette) <= limit);
+            assert!(check.absolute_position().y + check.size().height <= palette.absolute_position().y);
+            if index == 0 { continue; }
+            let field = ElementHandle::find_by_accessible_label(&app.w, "分组名称")
+                .find(|element| element.accessible_value().as_deref() == Some(*name)).expect("editable group name");
+            let delete = find(&format!("删除分组 {name}"), AccessibleRole::Button);
+            assert!(field.absolute_position().x >= left && field.size().width >= 110.0, "{width}: {:?}", field.size());
+            assert!(right(&field) + 8.0 <= check.absolute_position().x);
+            assert!((center(&field) - center(&check)).abs() <= 1.0);
+            assert!(right(palette) + 4.0 <= delete.absolute_position().x && right(&delete) <= limit);
+        }
+    }
+    let positions = || {
+        let name = ElementHandle::find_by_accessible_label(&app.w, "分组名称")
+            .find(|element| element.accessible_value().as_deref() == Some(long_name)).unwrap();
+        let check = find(&format!("倒计时分组：{long_name}"), AccessibleRole::Checkbox);
+        let delete = find(&format!("删除分组 {long_name}"), AccessibleRole::Button);
+        (name.absolute_position(), name.size(), check.absolute_position(), delete.absolute_position())
+    };
+    let original = positions();
+    let swatch = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label)
+        .filter(|element| element.accessible_role() == Some(AccessibleRole::RadioButton)).last().unwrap();
+    app.click(&swatch("红"));
+    assert_eq!(app.saved()["groups"]["custom"]["color"], "red");
+    assert_eq!(positions(), original);
+    app.click(&swatch("自定义颜色"));
+    app.click(&ElementHandle::find_by_accessible_label(&app.w, "色盘（饱和度与明度）").next().unwrap());
+    app.click_button("确定");
+    assert!(app.saved()["groups"]["custom"]["color"].as_str().unwrap().starts_with('#'));
+    assert_eq!(positions(), original);
+    app.click(&swatch("无"));
+    assert_eq!(app.saved()["settings"]["calendar"]["ungroupedColor"], "");
+    assert_eq!(positions(), original);
+}
+
+#[test]
+fn group_countdown_clicks_update_the_desk_and_save_each_selection() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    let today = fluentcal_core::date::today();
+    let mut doc = doc_with(json!({
+        "marked": {"id":"marked", "title":"手工标记", "groupId":"work", "start":today, "countdown":true},
+        "other": {"id":"other", "title":"组内任务", "groupId":"work", "start":today},
+        "loose": {"id":"loose", "title":"普通任务", "start":today},
+    }));
+    doc["groups"] = json!({"work":{"id":"work", "name":"工作", "color":"#1267BA", "order":1}});
+    doc["settings"]["calendar"] = json!({"holidayCountdown":false, "countdownFestival":false, "countdownTerm":false, "countdownMarked":true});
+    let app = start("group-countdown", Some(doc), "groups");
+    let checkbox = |name: &str| ElementHandle::find_by_accessible_label(&app.w, &format!("倒计时分组：{name}"))
+        .find(|element| element.accessible_role() == Some(AccessibleRole::Checkbox)).unwrap();
+    let count = || app._desk.get_all_countdowns().row_count();
+    assert_eq!(count(), 1);
+    for (name, checked, expected, groups) in [
+        ("工作", true, 2, json!(["work"])),
+        ("未分组", true, 3, json!(["work", ""])),
+        ("工作", false, 2, json!([""])),
+        ("未分组", false, 1, json!([])),
+    ] {
+        app.click(&checkbox(name));
+        assert_eq!(checkbox(name).accessible_checked(), Some(checked));
+        assert_eq!(app.saved()["settings"]["calendar"]["countdownGroups"], groups);
+        assert_eq!(count(), expected);
+    }
+}
+
+#[test]
+fn group_name_editing_can_be_cancelled_committed_and_followed_by_a_click() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    use slint::platform::{Key, WindowEvent};
+    let mut doc = doc_with(json!({}));
+    doc["groups"] = json!({"work":{"id":"work", "name":"工作", "color":"red", "order":1}});
+    let app = start("group-rename", Some(doc), "groups");
+    let field = || ElementHandle::find_by_accessible_label(&app.w, "分组名称")
+        .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput)).unwrap();
+    let key = |text: slint::SharedString| {
+        app.w.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.w.window().dispatch_event(WindowEvent::KeyReleased { text });
+        settle();
+    };
+    app.click(&field());
+    key(Key::End.into());
+    key("A".into());
+    assert_eq!(field().accessible_value().as_deref(), Some("工作A"));
+    key(Key::Escape.into());
+    assert_eq!(field().accessible_value().as_deref(), Some("工作"));
+    key(Key::End.into());
+    key("B".into());
+    key(Key::Return.into());
+    assert_eq!(app.saved()["groups"]["work"]["name"], "工作B");
+    key(Key::End.into());
+    key("C".into());
+    let checkbox = ElementHandle::find_by_accessible_label(&app.w, "倒计时分组：工作B").next().unwrap();
+    app.click(&checkbox);
+    let saved = app.saved();
+    assert_eq!(saved["groups"]["work"]["name"], "工作BC");
+    assert_eq!(saved["settings"]["calendar"]["countdownGroups"], json!(["work"]));
+    app.g().invoke_set_group_name("work".into(), "更名".into());
+    settle();
+    assert_eq!(field().accessible_value().as_deref(), Some("更名"));
 }
 
 #[test]

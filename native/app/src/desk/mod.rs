@@ -68,12 +68,13 @@ pub fn push_weeks(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, room: Opt
 
 fn push_week_rows(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, room: Option<vm::Room>, tokens: &Tokens) {
     use slint::Model;
-    let weeks = vm::weeks(doc, ui, today, room, tokens).iter().collect();
+    let weeks = vm::weeks(doc, ui, today, room, tokens, |chip| w.invoke_needs_wrap(chip)).iter().collect();
     sync::weeks(&w.get_weeks(), weeks, |model| w.set_weeks(model));
 }
 
 fn sync_grid_capacity(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, room: &mut Option<vm::Room>, tokens: &Tokens) -> bool {
-    let next = room_of(w, doc.settings.calendar.fit_rows);
+    let calendar = &doc.settings.calendar;
+    let next = room_of(w, calendar.fit_rows, calendar.title_wrap_mode == "smart");
     if *room == next { return false; }
     *room = next;
     if matches!(doc.settings.calendar.view.as_str(), "list" | "gantt") { return false; }
@@ -91,11 +92,20 @@ pub fn push_list(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, t: &Tokens
     w.set_list_footer(footer.into());
 }
 
-/// What the window's layout gives the week rows now; the rest of the room only for rows that
-/// follow their tasks (equal rows aren't laid out again on every resize).
-pub fn room_of(w: &DeskWindow, fit: bool) -> Option<vm::Room> {
+pub fn room_of(w: &DeskWindow, fit: bool, smart: bool) -> Option<vm::Room> {
     let capacity = w.get_capacity().max(0) as usize;
-    Some(if fit { vm::Room { capacity, grid_h: w.get_rows_room(), top: w.get_lane_top(), lane: w.get_lane_step(), gap: w.get_cell_gap() } } else { vm::Room { capacity, ..Default::default() } })
+    let mut room = vm::Room { capacity, ..Default::default() };
+    if smart {
+        room.cell_w = w.get_cell_w();
+        room.scale = w.window().scale_factor();
+    }
+    if fit {
+        room.grid_h = w.get_rows_room();
+        room.top = w.get_lane_top();
+        room.lane = w.get_lane_step();
+        room.gap = w.get_cell_gap();
+    }
+    Some(room)
 }
 
 /// A week row's top and height in window px: its own when the rows follow their tasks, else

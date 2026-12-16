@@ -1,7 +1,7 @@
 {
   "name": "fluentcal",
   "private": true,
-  "version": "0.3.38",
+  "version": "0.3.42",
   "type": "module",
   "scripts": {
     "dev": "vite",

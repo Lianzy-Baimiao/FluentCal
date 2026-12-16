@@ -135,7 +135,6 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
-/// Desktop rows have room for one line. Preserve spacing within each line of a pasted title.
 pub(super) fn single_line_title(title: &str) -> String {
     const BREAKS: [char; 7] = ['\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
     if !title.contains(BREAKS) {
@@ -216,6 +215,8 @@ fn countdown_groups(doc: &Doc) -> Vec<String> {
 /// What the window's layout gives the week rows (measured in Slint).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Room {
+    pub cell_w: f32,
+    pub scale: f32,
     /// Task lanes in each row when the rows are equal.
     pub capacity: usize,
     /// For rows that follow their tasks (行高随任务多少调整): the grid's height (gaps included),
@@ -227,7 +228,7 @@ pub struct Room {
 }
 
 /// The week rows: `room` None lays out everything (before the first measurement).
-pub fn weeks(doc: &Doc, ui: &DeskUi, today: &str, room: Option<Room>, t: &Tokens) -> ModelRc<WeekData> {
+pub fn weeks(doc: &Doc, ui: &DeskUi, today: &str, room: Option<Room>, t: &Tokens, needs_wrap: impl Fn(ChipData) -> bool) -> ModelRc<WeekData> {
     let c = &doc.settings.calendar;
     let month_mode = c.view != "weeks";
     let starts: Vec<String> = if month_mode {
@@ -268,7 +269,14 @@ pub fn weeks(doc: &Doc, ui: &DeskUi, today: &str, room: Option<Room>, t: &Tokens
                 _ => (room.map(|r| r.capacity), 0.0, 0.0),
             };
             let cells: Vec<CellData> = (0..7).map(|i| cell(doc, &add_days(w, i), &focus, month_mode, today, &occs)).collect();
-            let layout = layout_week(w, occs.clone(), capacity, last);
+            let mut layout = layout_week(w, occs.clone(), capacity, last);
+            if let Some(count) = capacity.filter(|&count| count > 1 && c.title_wrap_mode == "smart" && matches!(c.view.as_str(), "month" | "weeks")) {
+                let mut limits = [count; 7];
+                if let Some(column) = cells.iter().position(|cell| ui.quick_add.as_deref() == Some(cell.date.as_str())) {
+                    limits[column] = 0;
+                }
+                layout.wrap_titles(limits, |chip| needs_wrap(chip_content(chip)));
+            }
             let mut chips: Vec<&Chip> = layout.chips.iter().filter(|c| c.visible).collect();
             chips.sort_by_key(|c| c.col);
             WeekData {
@@ -556,6 +564,24 @@ fn bar_label(ch: &Chip, today: &str, days: bool, progress: bool, done_day: Optio
     (parts.join(" "), fill as f32)
 }
 
+fn chip_content(chip: &Chip) -> ChipData {
+    let task = chip.occ.task;
+    ChipData {
+        title: single_line_title(&task.title).into(),
+        time: task.time.as_deref().unwrap_or_default().into(),
+        span: chip.span as i32,
+        cont_left: chip.cont_left,
+        cont_right: chip.cont_right,
+        multi_day: chip.multi_day,
+        milestone: task.is_milestone(),
+        repeat: task.repeat.is_some(),
+        linked: chip.linked,
+        join_left: chip.join_left,
+        join_right: chip.join_right,
+        ..Default::default()
+    }
+}
+
 pub fn chip_data(doc: &Doc, ch: &Chip, today: &str, t: &Tokens) -> ChipData {
     let c = &doc.settings.calendar;
     let task = ch.occ.task;
@@ -563,8 +589,8 @@ pub fn chip_data(doc: &Doc, ch: &Chip, today: &str, t: &Tokens) -> ChipData {
     let done_day = fluentcal_core::tasks::done_day(task, &ch.occ.date).filter(|_| ch.occ.done && !fluentcal_core::flex::is_flex(task));
     let (pct, fill) = bar_label(ch, today, c.bar_days, c.bar_progress, done_day.filter(|_| c.bar_done));
     let col = task_color(task.color.as_deref(), t);
-    let title = single_line_title(&task.title);
-    let mut tip = vec![title.clone(), format_range(&ch.occ.start, &ch.occ.end, today) + &task.time.as_deref().map_or(String::new(), |tm| format!(" {tm}"))];
+    let content = chip_content(ch);
+    let mut tip = vec![content.title.to_string(), format_range(&ch.occ.start, &ch.occ.end, today) + &task.time.as_deref().map_or(String::new(), |tm| format!(" {tm}"))];
     if let Some(g) = task.group_id.as_deref().and_then(|id| doc.groups.get(id)) {
         tip.push(trf("分组：{0}", &[format!("{}", g.name)]));
     }
@@ -581,17 +607,10 @@ pub fn chip_data(doc: &Doc, ch: &Chip, today: &str, t: &Tokens) -> ChipData {
         key: ch.key.clone().into(),
         task_id: task.id.clone().into(),
         date: ch.occ.date.clone().into(),
-        title: title.into(),
-        time: task.time.clone().unwrap_or_default().into(),
         col: ch.col as i32,
-        span: ch.span as i32,
         lane: ch.lane as i32,
-        cont_left: ch.cont_left,
-        cont_right: ch.cont_right,
-        multi_day: ch.multi_day,
+        wrapped: ch.wrapped,
         done: ch.occ.done,
-        milestone: task.is_milestone(),
-        repeat: task.repeat.is_some(),
         bar: color(col.bar),
         text: color(if doc.settings.desk.task_text_mode != "task" { fluentcal_core::theme::calendar_text_color(&doc.settings.desk, t) } else { col.text }),
         on_bar: color(col.on_bar),
@@ -599,10 +618,8 @@ pub fn chip_data(doc: &Doc, ch: &Chip, today: &str, t: &Tokens) -> ChipData {
         check_ring: color(col.bar.with_alpha(1.0).mix(0.7, t.text_secondary).with_alpha(col.bar.a)),
         tip: SharedString::from(tip.join("\n")),
         tip_notes: task.notes.as_deref().unwrap_or_default().into(),
-        linked: ch.linked,
-        join_left: ch.join_left,
-        join_right: ch.join_right,
         pct: pct.into(),
         fill,
+        ..content
     }
 }

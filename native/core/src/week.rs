@@ -4,6 +4,7 @@
 use crate::date::{add_days, diff_days};
 use crate::recur::{is_day_series, occurrence_on, Occurrence};
 use std::cmp::Ordering;
+use std::ops::Range;
 
 /// A task occurrence clipped to one week row.
 #[derive(Debug, Clone)]
@@ -14,6 +15,7 @@ pub struct Chip<'a> {
     pub col: usize,
     pub span: usize,
     pub lane: usize,
+    pub wrapped: bool,
     /// Continues from the previous / into the next week.
     pub cont_left: bool,
     pub cont_right: bool,
@@ -38,6 +40,7 @@ impl<'a> Chip<'a> {
             col: 0,
             span: 1,
             lane: 0,
+            wrapped: false,
             cont_left: false,
             cont_right: false,
             multi_day: occ.start != occ.end,
@@ -148,6 +151,7 @@ pub fn layout_week<'a>(week_start: &str, occs: Vec<Occurrence<'a>>, capacity: Op
                 col,
                 span,
                 lane,
+                wrapped: false,
                 visible: true,
                 linked: false,
                 join_left: false,
@@ -171,6 +175,7 @@ pub fn layout_week<'a>(week_start: &str, occs: Vec<Occurrence<'a>>, capacity: Op
                 col: col + k,
                 span: 1,
                 lane,
+                wrapped: false,
                 visible: true,
                 linked: true,
                 join_left: before,
@@ -215,6 +220,57 @@ pub fn layout_week<'a>(week_start: &str, occs: Vec<Occurrence<'a>>, capacity: Op
         out.overflow_lane[i] = lane.min(cap.saturating_sub(1));
     }
     out
+}
+
+impl WeekLayout<'_> {
+    pub fn wrap_titles(&mut self, mut limits: [usize; 7], mut needs_wrap: impl FnMut(&Chip) -> bool) {
+        struct Block {
+            chips: Range<usize>,
+            columns: Range<usize>,
+            lane: usize,
+            latest: usize,
+        }
+
+        let mut blocks: Vec<Block> = Vec::new();
+        for (index, chip) in self.chips.iter().enumerate().filter(|(_, chip)| chip.visible) {
+            if chip.linked && chip.join_left {
+                if let Some(previous) = blocks.last_mut().filter(|block| {
+                    block.chips.end == index && block.columns.end == chip.col
+                        && self.chips[block.chips.start].occ.task.id == chip.occ.task.id
+                }) {
+                    previous.chips.end += 1;
+                    previous.columns.end += 1;
+                    continue;
+                }
+            }
+            blocks.push(Block { chips: index..index + 1, columns: chip.col..chip.col + chip.span, lane: chip.lane, latest: chip.lane });
+        }
+        blocks.sort_by_key(|block| block.lane);
+
+        for block in blocks.iter_mut().rev() {
+            let end = block.columns.clone().map(|col| {
+                if self.overflow[col] > 0 && block.lane < self.overflow_lane[col] {
+                    limits[col].min(self.overflow_lane[col])
+                } else {
+                    limits[col]
+                }
+            }).min().unwrap();
+            block.latest = block.lane.max(end.saturating_sub(1));
+            limits[block.columns.clone()].fill(block.latest);
+        }
+
+        let mut next_lane = [0; 7];
+        for block in blocks {
+            let lane = block.lane.max(*next_lane[block.columns.clone()].iter().max().unwrap());
+            let chips = &mut self.chips[block.chips];
+            let wrapped = lane < block.latest && chips.iter().any(&mut needs_wrap);
+            next_lane[block.columns].fill(lane + 1 + usize::from(wrapped));
+            for chip in chips {
+                chip.lane = lane;
+                chip.wrapped = wrapped;
+            }
+        }
+    }
 }
 
 /// Lanes a week row needs to show all of its chips (0 when it has none).

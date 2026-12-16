@@ -60,6 +60,8 @@ export component TextBox {
     in property <string> placeholder;
     in property <string> icon;
     in property <bool> clearable;
+    in property <bool> elide-when-idle;
+    out property <bool> elided: elide-when-idle && !has-focus && !multiline && !password && input.preferred-width > field.width - root.pad-l - root.pad-r;
     in property <bool> multiline;
     in property <int> rows: 3;
     in property <bool> enabled: true;
@@ -160,15 +162,16 @@ export component TextBox {
                 y: root.multiline ? 6px : (parent.height - root.line) / 2;
                 width: parent.width - root.pad-l - root.pad-r;
                 height: root.multiline ? root.line : root.line;
-                text: root.text == "" && input.preedit-text == "" ? root.placeholder : "";
+                text: root.elided ? root.text : root.text == "" && input.preedit-text == "" ? root.placeholder : "";
                 font-size: root.text-size;
                 font-weight: root.text-weight;
-                color: !root.enabled ? Theme.c.text-disabled : input.has-focus ? Theme.c.text-tertiary : Theme.c.text-secondary;
+                color: !root.enabled ? Theme.c.text-disabled : root.elided ? Theme.c.text-primary : input.has-focus ? Theme.c.text-tertiary : Theme.c.text-secondary;
                 vertical-alignment: center;
                 overflow: elide;
                 accessible-role: none;
             }
             input := TextInput {
+                opacity: root.elided ? 0 : 1;
                 property <length> scroll-x;
                 x: root.multiline ? root.pad-l : root.pad-l + min(0px, max(field.width - root.pad-l - root.pad-r - self.width, scroll-x));
                 y: root.multiline ? 6px : (parent.height - root.line) / 2;

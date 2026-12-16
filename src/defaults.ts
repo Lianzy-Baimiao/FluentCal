@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
     weekStart: 1,
     monthRows: 'auto',
     fitRows: false,
+    titleWrapMode: 'smart',
     sidebarMode: 'inline',
     sidebarClose: 'button',
     barDays: true,

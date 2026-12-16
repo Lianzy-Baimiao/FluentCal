@@ -213,11 +213,20 @@ impl App {
         self.desk.ui.quick_add = Some(date.to_owned());
         self.desk.window.set_quick_add_text("".into());
         self.desk.window.set_quick_add_date(date.into());
+        self.refresh_quick_add_layout();
+    }
+
+    fn refresh_quick_add_layout(&self) {
+        if self.doc.settings.calendar.title_wrap_mode == "smart" {
+            let desk = &self.desk;
+            super::push_week_rows(&desk.window, &self.doc, &desk.ui, &self.day, desk.room, &self.tokens);
+        }
     }
 
     pub fn desk_quick_add_close(&mut self) {
         self.desk.ui.quick_add = None;
         self.desk.window.set_quick_add_date("".into());
+        self.refresh_quick_add_layout();
         self.desk.window.invoke_focus_root();
         // back to the day it was on (0.2: the cell keeps the focus)
         if self.desk.ui.grid_focus {

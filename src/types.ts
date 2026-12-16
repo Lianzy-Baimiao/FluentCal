@@ -152,6 +152,7 @@ export interface Settings {
     monthRows: 'auto' | 'six';
     /** Busy weeks get taller rows (the PC calendar; the web view keeps equal rows). */
     fitRows: boolean;
+    titleWrapMode: 'smart' | 'single';
     /** Where the to-do column takes its room: beside the calendar, left of the window, or over it. */
     sidebarMode: 'inline' | 'left' | 'float';
     /** How the floating column closes: its handle again, or also a press anywhere outside it. */

@@ -1,5 +1,5 @@
 //! A hidden window for messages that aren't about a visible window: the single-instance
-//! signal (a second start brings up the settings, like 0.2) and global hotkeys.
+//! signal (a second manual start brings up the settings) and global hotkeys.
 //!
 //! Single instance follows tauri-plugin-single-instance exactly (mutex "<id>-sim", window class
 //! "<id>-sic", title "<id>-siw", arguments by WM_COPYDATA), so the native release and 0.2 never
@@ -65,13 +65,15 @@ pub fn wait_for_exit(id: &str, ms: u64) {
     }
 }
 
-/// Claims the single instance. Returns false after handing our arguments to the running
-/// instance: the caller exits.
-pub fn claim(id: &str) -> bool {
+/// Claims the single instance. Only a manual launch activates the running copy.
+pub fn claim(id: &str, args: &[String]) -> bool {
     unsafe {
         let _ = CreateMutexW(None, true, &HSTRING::from(format!("{id}-sim")));
         if GetLastError() != ERROR_ALREADY_EXISTS {
             return true;
+        }
+        if super::autostart::requested(args) {
+            return false;
         }
         let (class, title) = (HSTRING::from(format!("{id}-sic")), HSTRING::from(format!("{id}-siw")));
         let mut hwnd = None;

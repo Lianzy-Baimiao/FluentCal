@@ -30,7 +30,7 @@ pub fn register_hotkeys(app: &mut App) {
 
 pub fn on_msg(app: &mut App, e: MsgEvent) {
     match e {
-        // Starting the program again opens the settings (as 0.2).
+        MsgEvent::SecondInstance(args) if crate::platform::autostart::requested(&args) => {}
         MsgEvent::SecondInstance(_) => app.open_settings(None),
         MsgEvent::Hotkey(HK_TOGGLE) => super::toggle_desk(app),
         MsgEvent::Hotkey(HK_NEW) => {

@@ -8,12 +8,17 @@ use windows::Win32::System::Registry::*;
 const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const APPROVED: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
 const NAME: PCWSTR = w!("FluentCal");
+const ARG: &str = "--autostart";
 /// StartupApproved value meaning "enabled" (Task Manager writes 03 … when disabled).
 const ENABLED: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 fn command() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    Some(format!("\"{}\" --autostart", exe.display()))
+    Some(format!("\"{}\" {ARG}", exe.display()))
+}
+
+pub(crate) fn requested(args: &[String]) -> bool {
+    args.iter().any(|arg| arg.eq_ignore_ascii_case(ARG))
 }
 
 fn read_run() -> Option<String> {

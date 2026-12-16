@@ -15,6 +15,7 @@ export component GText {
     in property <TextHorizontalAlignment> horizontal-alignment: left;
     in property <TextVerticalAlignment> vertical-alignment: center;
     in property <TextOverflow> overflow: clip;
+    in property <bool> two-lines;
     in property <bool> glow: Theme.desk.outline-on;
     in property <length> outline-width: Theme.desk.outline-width * 1px;
     // Width the text needs (for decorations such as a strike-through line).
@@ -36,6 +37,8 @@ export component GText {
             horizontal-alignment: root.horizontal-alignment;
             vertical-alignment: root.vertical-alignment;
             overflow: root.overflow;
+            wrap: root.two-lines ? word-wrap : no-wrap;
+            max-lines: root.two-lines ? 2 : 0;
             accessible-role: none;
         }
     }
@@ -50,6 +53,8 @@ export component GText {
         horizontal-alignment: root.horizontal-alignment;
         vertical-alignment: root.vertical-alignment;
         overflow: root.overflow;
+        wrap: root.two-lines ? word-wrap : no-wrap;
+        max-lines: root.two-lines ? 2 : 0;
     }
 }
 

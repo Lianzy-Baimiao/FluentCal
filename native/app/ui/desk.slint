@@ -5,7 +5,7 @@ import { Theme, BoxShadow } from "theme.slint";
 import { Glyph, Icon } from "icons.slint";
 import { GText, Button, ButtonVariant, ButtonSize, Segmented, SegOption } from "controls.slint";
 import { GanttView } from "gantt.slint";
-import { ChipData, TaskChip } from "chip.slint";
+import { ChipData, ChipMetrics, TaskChip, TitleMeasure } from "chip.slint";
 import { Overlay, OverlayRoot, Tip, TipLayer, Flyout, DialogHost, DialogBody, Placement, FocusRing } from "overlay.slint";
 import { Menu, MenuEntry } from "menu.slint";
 import { InfoBar, Severity } from "cards.slint";
@@ -302,13 +302,10 @@ component WeekRow inherits Rectangle {
         menu(x, y) => { root.cell-menu(c.date, x, y); }
     }
     for ch in week.chips: TaskChip {
-        property <length> l: ch.cont-left || ch.join-left ? 0 : 2px;
-        // joined days meet across the gap between the cells
-        property <length> r: ch.join-right ? -gap : ch.cont-right ? 0 : 2px;
-        x: area-x + ch.col * (cell-w + gap) + l;
+        x: area-x + ch.col * (cell-w + gap) + ChipMetrics.left(ch);
         y: head-h + ch.lane * lane-h;
-        width: ch.span * cell-w + (ch.span - 1) * gap - l - r;
-        height: chip-h;
+        width: ChipMetrics.grid-width(ch, cell-w);
+        height: chip-h + (ch.wrapped ? lane-h : 0px);
         chip: ch;
         read-only: root.read-only;
         dragging: ch.key == root.dragging-key;
@@ -960,6 +957,11 @@ export component DeskWindow inherits Window {
     out property <length> rows-room: month.grid-h;
     out property <length> lane-top: month.lane-top;
     out property <length> lane-step: month.lane-h;
+    probe := TitleMeasure { cell-width: root.cell-w; }
+    public function needs-wrap(item: ChipData) -> bool {
+        probe.chip = item;
+        return probe.overflows;
+    }
     out property <length> gantt-view-w: gantt.chart-view-w;
     out property <length> gantt-view-h: gantt.chart-view-h;
     callback capacity-changed(int);
@@ -1267,6 +1269,7 @@ export component DeskWindow inherits Window {
                     more(d, x, y, w, h) => { root.more(d, x, y, w, h); }
                     wheel(dy, ctrl) => { root.wheel(dy, ctrl); }
                     changed capacity => { root.capacity-changed(self.capacity); }
+                    changed cell-w => { root.capacity-changed(self.capacity); }
                     changed grid-h => { root.capacity-changed(self.capacity); }
                     changed lane-top => { root.capacity-changed(self.capacity); }
                     changed lane-h => { root.capacity-changed(self.capacity); }
