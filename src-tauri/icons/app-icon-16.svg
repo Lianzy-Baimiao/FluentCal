@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <title>FluentCal</title>
+  <defs>
+    <linearGradient id="page" x1=".2" y1="0" x2=".8" y2="1">
+      <stop stop-color="#2686F6"/>
+      <stop offset="1" stop-color="#413DD4"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="2" width="14" height="13" rx="3" fill="url(#page)"/>
+  <g fill="#BAE7FF" stroke="#1650CD" stroke-width=".6">
+    <rect x="4" y="0.5" width="2" height="3" rx="1"/>
+    <rect x="10" y="0.5" width="2" height="3" rx="1"/>
+  </g>
+  <path d="M5 8H7.5V10.5Q7.5 13 5 13Z" fill="#D2EEFF"/>
+  <path d="M5 9V8Q5 5 8 5H13Q13 7 10.75 7H7.5Q5 7 5 9Z" fill="#FFF"/>
+  <path d="M5 12V11Q5 8.5 7.5 8.5H11Q11 10.5 8.75 10.5H7Q5 10.5 5 12Z" fill="#80FFE0"/>
+</svg>

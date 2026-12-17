@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>FluentCal</title>
+  <defs>
+    <linearGradient id="page" x1="20%" y1="0" x2="80%" y2="100%">
+      <stop stop-color="#308DF9"/>
+      <stop offset=".56" stop-color="#285DE8"/>
+      <stop offset="1" stop-color="#483BCD"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#FFFFFF" stop-opacity=".25"/>
+      <stop offset=".5" stop-color="#87BAFF" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#22108A" stop-opacity=".24"/>
+    </linearGradient>
+    <linearGradient id="tab" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#E6F9FF"/>
+      <stop offset="1" stop-color="#9DDEFF"/>
+    </linearGradient>
+    <linearGradient id="stem" gradientUnits="userSpaceOnUse" x1="57" y1="53" x2="40" y2="103">
+      <stop stop-color="#80CBFF"/>
+      <stop offset=".72" stop-color="#E8F8FF"/>
+      <stop offset="1" stop-color="#FFF"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2=".5">
+      <stop stop-color="#B0FFF0"/>
+      <stop offset="1" stop-color="#41E5C9"/>
+    </linearGradient>
+    <filter id="lift" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="2"/>
+    </filter>
+    <path id="schedule" d="M38 73V61C38 47.75 48.75 37 62 37H100V40C100 49 93 56 84 56H58C47 56 38 63 38 73Z"/>
+    <path id="task" d="M38 98V87C38 75 47 66 59 66H88V68C88 77 81 84 72 84H57C47 84 40 90 38 98Z"/>
+  </defs>
+  <rect x="8" y="16" width="112" height="104" rx="24" fill="url(#page)"/>
+  <rect x="8.6" y="16.6" width="110.8" height="102.8" rx="23.4" fill="none" stroke="url(#edge)" stroke-width="1.2"/>
+  <g fill="#1436AC">
+    <rect x="31" y="11" width="16" height="18" rx="8"/>
+    <rect x="81" y="11" width="16" height="18" rx="8"/>
+  </g>
+  <g fill="url(#tab)" stroke="#2363D7" stroke-width="1">
+    <rect x="32" y="6" width="14" height="21" rx="7"/>
+    <rect x="82" y="6" width="14" height="21" rx="7"/>
+  </g>
+  <g filter="url(#lift)" transform="translate(0 2)" fill="#10166F" opacity=".22">
+    <use href="#schedule"/>
+    <use href="#task"/>
+    <path d="M38 62H57V85Q57 104 38 104Z"/>
+  </g>
+  <path d="M38 62Q38 45 57 45V85C57 96 49 104 38 104Z" fill="url(#stem)"/>
+  <use href="#schedule" fill="white"/>
+  <use href="#task" fill="url(#bar)"/>
+</svg>

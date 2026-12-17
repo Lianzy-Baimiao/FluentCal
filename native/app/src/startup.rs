@@ -213,7 +213,8 @@ fn startup_notice(app: &mut App) {
 /// The parts that touch Windows: tray, hotkeys, notifications' name, autostart, the web
 /// server, holiday updates, the clock.
 fn start_platform(app: &mut App, id: &str) {
-    let icon = app.local_dir.join("fluentcal.png");
+    // A new URI also refreshes the notification icon cached by Windows on upgrade.
+    let icon = app.local_dir.join("fluentcal-f.png");
     if !icon.exists() {
         let _ = std::fs::write(&icon, include_bytes!("../res/icon-128.png"));
     }
