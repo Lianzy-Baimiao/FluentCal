@@ -788,12 +788,20 @@ fn sync_test_and_enable_against_webdav() {
 }
 
 #[test]
-fn mobile_download_and_store_update_controls() {
+fn mobile_download_about_links_and_store_update_controls() {
     let t = start("mobile-update", None, "sync");
     fluentcal_app::webcmd::captured_urls();
     t.g().invoke_action("mobile-download".into());
-    assert!(fluentcal_app::webcmd::captured_urls().iter().any(|u| u == fluentcal_core::pairing::MOBILE_DOWNLOAD));
     t.g().invoke_navigate("about".into());
+    t.click_button("官方网站");
+    t.click_button("隐私政策");
+    t.click_button("https://github.com/Lianzy-Baimiao/FluentCal");
+    assert_eq!(fluentcal_app::webcmd::captured_urls(), [
+        fluentcal_core::pairing::MOBILE_DOWNLOAD,
+        "https://lianzy-baimiao.github.io/FluentCal/",
+        "https://lianzy-baimiao.github.io/FluentCal/privacy.html",
+        "https://github.com/Lianzy-Baimiao/FluentCal",
+    ]);
     t.g().invoke_action("store-check-update".into());
     assert!(t.g().get_about().update_checking);
     settle();

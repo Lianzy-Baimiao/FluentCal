@@ -126,6 +126,7 @@ export component WebPage inherits VerticalLayout {
 }
 
 export component AboutPage inherits VerticalLayout {
+    property <string> homepage: "https://lianzy-baimiao.github.io/FluentCal/";
     spacing: 4px;
     // .hero: 64px icon, 16px gap, 16px below
     HorizontalLayout {
@@ -138,7 +139,33 @@ export component AboutPage inherits VerticalLayout {
             Text { text: @tr("FluentCal 桌面日历"); font-size: 20px; font-weight: 600; height: 20px; vertical-alignment: center; color: Theme.c.text-primary; }
             Rectangle { height: 4px; }
             Text { text: @tr("版本 ") + SetState.about.version + @tr(" · Windows 内部版本 ") + SetState.about.build; font-size: 12px; height: 20px; vertical-alignment: center; color: Theme.c.text-secondary; }
-            Text { text: @tr("钉在桌面上的 Windows 11 风格日历与甘特图。数据只保存在本机。"); font-size: 12px; height: 20px; vertical-alignment: center; color: Theme.c.text-secondary; }
+            Text { text: @tr("Windows 桌面日历与甘特图。数据默认保存在本机。"); font-size: 12px; height: 20px; vertical-alignment: center; color: Theme.c.text-secondary; }
+            HorizontalLayout {
+                alignment: start;
+                for item in [
+                    { label: @tr("官方网站"), icon: Glyph.globe, url: root.homepage },
+                    { label: @tr("隐私政策"), icon: Glyph.lock, url: root.homepage + "privacy.html" },
+                ]: Button {
+                    text: item.label;
+                    icon: item.icon;
+                    tip: item.url;
+                    size: ButtonSize.small;
+                    variant: ButtonVariant.subtle;
+                    foreground: Theme.c.accent-text;
+                    clicked => { SetState.action-arg("open-url", item.url); }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: "https://github.com/Lianzy-Baimiao/FluentCal";
+                    icon: Glyph.link;
+                    size: ButtonSize.small;
+                    variant: ButtonVariant.subtle;
+                    foreground: Theme.c.accent-text;
+                    clicked => { SetState.action-arg("open-url", self.text); }
+                }
+            }
         }
     }
     SettingsGroup {
