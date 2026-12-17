@@ -798,8 +798,8 @@ fn mobile_download_about_links_and_store_update_controls() {
     t.click_button("https://github.com/Lianzy-Baimiao/FluentCal");
     assert_eq!(fluentcal_app::webcmd::captured_urls(), [
         fluentcal_core::pairing::MOBILE_DOWNLOAD,
-        "https://lianzy-baimiao.github.io/FluentCal/",
-        "https://lianzy-baimiao.github.io/FluentCal/privacy.html",
+        "https://fluentcal.baimiao.icu/",
+        "https://fluentcal.baimiao.icu/privacy.html",
         "https://github.com/Lianzy-Baimiao/FluentCal",
     ]);
     t.g().invoke_action("store-check-update".into());
