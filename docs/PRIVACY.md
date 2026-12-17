@@ -1,6 +1,6 @@
 # FluentCal 隐私政策 / Privacy Policy
 
-生效日期 / Effective date: 2026-12-13
+生效日期 / Effective date: 2026-12-17
 
 ## 中文
 
@@ -11,6 +11,14 @@ FluentCal 桌面日历是钉在 Windows 桌面上的日历和甘特图工具。M
 - FluentCal 不要求登录，不包含广告、用户行为分析或自动上传崩溃报告的服务。应用不向开发者发送你的任务、设置、使用记录或设备标识。
 - 任务、分组、设置保存在本机的 `data.json`，每天自动备份一份到同一文件夹的 `backups`。独立安装版的文件夹是 `%APPDATA%\com.fluentcal.desktop`；Microsoft Store 版写在该应用包自己的数据目录里。你可以在“设置 › 数据”里把数据文件夹改到别的位置（例如 OneDrive 等同步盘），这时数据由该位置的服务按你的设置处理。
 - 导出（JSON、CSV、ICS、甘特图图片）只写到你选择的文件。卸载独立安装版不会删除你的数据；Store 版卸载时 Windows 通常会删除该包的数据。
+
+### Google 日历权限与数据保护
+
+在 Windows 版主动选择 Google 日历自动上传时，FluentCal 请求 `calendar.app.created` 权限，用于在独立日历中维护你选定的日程。应用通过 HTTPS 直接与 Google Calendar API 通信。写入前会预览所选范围，更新和删除时会读取已关联日程的标识、版本和内容，避免覆盖其他改动。
+
+FluentCal 使用 Windows DPAPI 在本机加密保存刷新令牌、日历及日程标识和同步记录，保留到你断开连接。若启用多机日历同步，还会向你指定的同步服务写入加密映射。请在每台已加入的电脑上断开连接，并按需清理共享记录、备份及服务商的历史版本。撤销 Google 访问权限会阻止后续访问，已写入的日程可在 Google 日历中删除。
+
+FluentCal 仅将 Google 日历数据用于你选择的日历功能，不出售这些数据，不用于广告或训练通用 AI 模型。FluentCal 使用和向其他应用传输从 Google API 获得的信息时遵守 [Google API 服务用户数据政策](https://developers.google.com/terms/api-services-user-data-policy)，包括其中的有限使用要求。
 
 ### 会联网的功能
 
@@ -45,6 +53,14 @@ FluentCal is a calendar and Gantt chart that sits on the Windows desktop. Its Mi
 FluentCal requires no account and includes no advertising, usage analytics or automatic crash-report upload. The application does not send your tasks, settings, usage history or device identifiers to the developer.
 
 Tasks, groups and settings are stored on this PC in `data.json`, with a daily backup in the `backups` folder beside it. The standalone installer uses `%APPDATA%\com.fluentcal.desktop`; the Microsoft Store edition writes to its package's own data folder. In Settings › Data you can move the data folder elsewhere (for example a OneDrive folder); the service behind that folder then handles the data according to your settings. Exports (JSON, CSV, ICS, Gantt images) are written only to files you choose. Uninstalling the standalone edition keeps your data; uninstalling the Store edition normally removes the package's data.
+
+### Google Calendar access and data protection
+
+When you enable automatic uploads to Google Calendar on Windows, FluentCal requests the `calendar.app.created` scope to manage the events you select in a separate calendar. It connects directly to the Google Calendar API over HTTPS. It previews the selected scope before upload and reads linked event identifiers, versions and content before updates or deletions to avoid overwriting changes.
+
+FluentCal encrypts refresh tokens, calendar and event IDs and sync records locally with Windows DPAPI until you disconnect. Optional multi-PC sync also stores encrypted mappings with the sync provider you choose. To remove this data, disconnect on each participating PC and remove shared records, backups and provider version history as needed. Revoking Google access prevents future access. You can delete existing events in Google Calendar.
+
+FluentCal uses Google Calendar data only for the calendar features you select. It does not sell this data or use it for advertising or training general-purpose AI models. FluentCal's use and transfer of information received from Google APIs to any other app adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 
 ### Features that use the network
 

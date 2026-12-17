@@ -31,7 +31,7 @@
 
 FluentCal 只申请 `calendar.app.created`，只管理自己创建的日历。首次连接会新建独立的 `FluentCal` 日历，本机的新增、修改和删除会同步到此日历。授权过期后，在原连接点击 **重新授权**。
 
-Google 测试模式仅对测试名单内的账号开放，授权[通常 7 天过期](https://developers.google.com/identity/protocols/oauth2#expiration)。如果安装包未包含自动同步配置，界面仅显示 ICS 一次性导入。
+FluentCal 的 Google 登录已切换到正式环境。此前遇到测试用户名单限制的用户可以重新发起授权。组织账号仍受管理员策略约束。如果安装包未包含自动同步配置，界面仅显示 ICS 一次性导入。
 
 **同步速度和重试**。首次上传分批进行，每批最多 50 条。之后只同步变更，本机没有变更时不请求 Google 日历。每个运行中的 FluentCal 实例会把各连接的 Google 日历请求至少错开半秒。遇到[短期限流](https://developers.google.com/workspace/calendar/api/guides/errors)，已连接的日历从等待 1 分钟开始逐次延长间隔，遵守服务器指定的更长等待时间，并随机错开重试。连续自动重试 5 次仍受限，或遇到日历使用上限时，会停止本轮自动重试。请按连接上的提示稍后手动同步。
 
