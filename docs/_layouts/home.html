@@ -4,7 +4,7 @@ layout: site
 {% assign repo = 'https://github.com/' | append: site.repository %}
 <div class="hero">
   <div class="wrap">
-    <h1>{{ page.headline }}</h1>
+    <h1>{{ page.title | escape }}</h1>
     <p class="intro">{{ page.intro }}</p>
     <div class="actions">
       <a class="primary" href="https://apps.microsoft.com/store/detail/9NTT06453DG5?cid=DevShareMCLPCB"><span class="windows" aria-hidden="true"></span>Microsoft Store</a>
