@@ -1,6 +1,6 @@
 title: FluentCal
-url: https://lianzy-baimiao.github.io
-baseurl: /FluentCal
+url: https://fluentcal.baimiao.icu
+baseurl: ""
 repository: Lianzy-Baimiao/FluentCal
 exclude:
   - "*.md"
