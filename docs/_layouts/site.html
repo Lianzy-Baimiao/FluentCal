@@ -6,7 +6,7 @@
   <title>{{ page.title | escape }}</title>
   <meta name="description" content="{{ page.description | escape }}">
   <link rel="canonical" href="{{ page.url | absolute_url }}">
-  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="icon" type="image/png" href="icon.png?v=2">
   <link rel="stylesheet" href="site.css">
   {% if page.layout == 'home' %}
   <link rel="alternate" hreflang="zh-CN" href="{{ '/' | absolute_url }}">
@@ -17,7 +17,7 @@
   {% assign repo = 'https://github.com/' | append: site.repository %}
   <header class="wrap top">
     <a class="brand" href="{% if page.lang == 'en' %}en.html{% else %}./{% endif %}">
-      <img src="icon.png" width="38" height="38" alt="">FluentCal
+      <img src="icon.png?v=2" width="38" height="38" alt="">FluentCal
     </a>
     <nav aria-label="{% if page.lang == 'en' %}Main{% else %}主导航{% endif %}">
       {% if page.lang == 'en' %}
