@@ -1,6 +1,7 @@
 mod dav;
 mod desktop;
 mod events;
+mod google;
 mod ical;
 mod incoming;
 mod oauth;
@@ -13,6 +14,7 @@ mod vault;
 pub use desktop::validate_google_desktop;
 pub use oauth::{google_client_ready, microsoft_client_ready};
 pub use events::google_ics;
+pub use vault::{forwarding_enabled, set_forwarding};
 
 use crate::cloud::{http::Http, ErrKind, SyncError};
 use crate::i18n::tr;
@@ -61,6 +63,10 @@ pub enum Provider {
 
 impl Provider {
     pub fn supports_download(self) -> bool {
+        self.is_dav() || self == Self::Google
+    }
+
+    pub fn is_dav(self) -> bool {
         matches!(self, Self::Qq | Self::CalDav)
     }
 
@@ -131,6 +137,8 @@ pub struct Summary {
     pub last_success: i64,
     #[serde(skip)]
     pub linked: usize,
+    #[serde(skip)]
+    pub calendar_hint: String,
     #[serde(default)]
     pub policy: Policy,
     #[serde(default)]
@@ -150,6 +158,8 @@ struct Link {
     etag: String,
     hash: String,
     pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forwarded_from: Option<String>,
     #[serde(default)]
     original_uid: String,
     #[serde(default)]
@@ -177,6 +187,8 @@ struct Account {
     refresh: String,
     links: BTreeMap<String, Link>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    google_sync_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     membership: Option<shared::Membership>,
 }
 
@@ -184,6 +196,14 @@ impl Account {
     fn linked_count(&self) -> usize {
         self.links.values().filter(|link| !link.pending).count()
     }
+}
+
+/// Counts for a single batch. Scanned items may be unchanged or skipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncProgress {
+    Reading(usize),
+    Saving(usize),
+    Applying { done: usize, total: usize },
 }
 
 #[derive(Default)]
@@ -239,7 +259,11 @@ pub fn disconnect(dir: &Path, id: &str) -> Result<()> {
 }
 
 pub fn preview(doc: &Value, options: Options) -> Result<usize> {
-    Ok(events::plan(doc, &options, &BTreeMap::new(), &date::today(), "")?.writes.len())
+    preview_with_forwarding(doc, options, false)
+}
+
+pub fn preview_with_forwarding(doc: &Value, options: Options, forwarding: bool) -> Result<usize> {
+    Ok(events::plan(doc, &options, &BTreeMap::new(), &date::today(), "", forwarding)?.writes.len())
 }
 
 pub fn reauthorize(dir: &Path, id: &str, open: impl FnOnce(String)) -> Result<()> {
@@ -256,7 +280,7 @@ pub fn reauthorize(dir: &Path, id: &str, open: impl FnOnce(String)) -> Result<()
 
 fn check_duplicate(dir: &Path, account: &Account) -> Result<()> {
     for info in vault::list(dir)? {
-        let comparable = info.provider == account.info.provider || (info.provider.supports_download() && account.info.provider.supports_download());
+        let comparable = info.provider == account.info.provider || (info.provider.is_dav() && account.info.provider.is_dav());
         if info.id == account.info.id || (comparable && vault::load(dir, &info.id)?.calendar == account.calendar) {
             return Err(SyncError::config(tr("本机已连接此日历，请使用原连接。")));
         }
@@ -271,18 +295,21 @@ pub fn connect(dir: &Path, draft: Draft, open: impl FnOnce(String)) -> Result<()
     }
     let login = draft.login.trim().to_owned();
     let label = draft.label.trim();
+    let policy = if provider == Provider::Google {
+        Policy { direction: Direction::Both, target: draft.options.group.clone().unwrap_or_default(), ..Policy::default() }
+    } else { Policy::default() };
     if login.is_empty() || login.contains(['\r', '\n', ':']) || label.is_empty() {
         return Err(SyncError::config(tr("请填写连接名称和账号或客户端 ID")));
     }
     let mut account = Account {
         info: Summary {
             id: tasks::uid(), provider, label: label.to_owned(), enabled: true,
-            options: draft.options, last_success: 0, linked: 0,
-            policy: Policy::default(), configure_first: draft.configure_first && provider.supports_download(),
+            options: draft.options, last_success: 0, linked: 0, calendar_hint: String::new(),
+            policy, configure_first: draft.configure_first && provider.supports_download(),
             channel: None, joined: false,
         },
         login, secret: draft.secret.trim().to_owned(), refresh: String::new(),
-        calendar: String::new(), links: BTreeMap::new(), membership: None,
+        calendar: String::new(), links: BTreeMap::new(), membership: None, google_sync_token: None,
     };
     let http = Http::calendar();
     account.calendar = match provider {
@@ -292,25 +319,30 @@ pub fn connect(dir: &Path, draft: Draft, open: impl FnOnce(String)) -> Result<()
             provider::create_calendar(&http, &account, &token)?
         }
     };
-    if provider.supports_download() { check_duplicate(dir, &account)?; }
+    if provider.is_dav() { check_duplicate(dir, &account)?; }
     vault::save(dir, &account)
 }
 
 pub fn sync(dir: &Path, id: &str, store: &crate::store::Store, request: Request) -> Result<Report> {
+    sync_with_progress(dir, id, store, request, &|_| {})
+}
+
+pub fn sync_with_progress(dir: &Path, id: &str, store: &crate::store::Store, request: Request,
+                          notify: &dyn Fn(SyncProgress)) -> Result<Report> {
     let mut account = vault::load(dir, id)?;
     if account.info.channel.is_some() || account.membership.is_some() { return Err(shared::unavailable()); }
-    sync_account(dir, &mut account, store, request, |_| Ok(()))
+    sync_account(dir, &mut account, store, request, notify, |_| Ok(()))
 }
 
 fn sync_account(dir: &Path, account: &mut Account, store: &crate::store::Store, request: Request,
-                begin: impl FnOnce(&mut Account) -> Result<()>) -> Result<Report> {
+                notify: &dyn Fn(SyncProgress), begin: impl FnOnce(&mut Account) -> Result<()>) -> Result<Report> {
     if !account.info.enabled { return Err(SyncError::config(tr("同步已暂停"))); }
     if account.info.configure_first && !matches!(request, Request::Configure(..)) { return Err(invalid()); }
     if account.info.channel.is_some() && matches!(request, Request::Configure(..)) { return Err(shared::stop_first()); }
     let generation = store.data_gen();
     let doc = store.snapshot();
-    let mut plan = events::plan(&doc, &account.info.options, &account.links, &date::today(), &account.info.id)?;
-    let mut client = provider::Client::new(account);
+    let mut plan = events::plan(&doc, &account.info.options, &account.links, &date::today(), &account.info.id, forwarding_enabled(dir))?;
+    let mut client = provider::Client::new(account, notify);
     if !matches!(request, Request::Sync(_)) || account.info.policy.direction != Direction::Upload {
         if !account.info.provider.supports_download() { return Err(invalid()); }
         client.authorize(account)?;
@@ -345,6 +377,7 @@ fn sync_account(dir: &Path, account: &mut Account, store: &crate::store::Store, 
 }
 
 trait Remote {
+    fn progress(&self, _update: SyncProgress) {}
     fn write(&self, event: &events::Event, link: &mut Link) -> Result<()>;
     fn delete(&self, link: &Link) -> Result<()>;
 }
@@ -363,6 +396,14 @@ fn apply(account: &mut Account, plan: events::Plan, mut report: Report, approval
     report.skipped += plan.skipped;
     report.undated = plan.undated;
     if let Some(review) = removal_review(account, &plan, approval) { report.review = Some(review); }
+    // Local edits have been flushed. Pending deletion approvals are not work we can perform yet.
+    let local = report.downloaded + if report.review.is_none() { report.remove_here } else { 0 };
+    let total = local + plan.writes.len() + if report.review.is_none() { plan.removals.len() } else { 0 };
+    let publish = |report: &Report| {
+        let done = local + report.written + report.deleted;
+        remote.progress(SyncProgress::Applying { done, total });
+    };
+    if total > 0 { publish(&report); }
     for (key, event) in plan.writes {
         if report.written >= 50 || !current() {
             report.more = true;
@@ -379,6 +420,7 @@ fn apply(account: &mut Account, plan: events::Plan, mut report: Report, approval
                 let uid = tasks::uid().replace('-', "");
                 let original_uid = if account.info.provider == Provider::Qq { uid.clone() } else { String::new() };
                 let pending = Link { uid, original_uid, task: event.task.clone(),
+                    forwarded_from: plan.forwarded_sources.get(&event.task).cloned(),
                     occurrence: event.occurrence.clone(), pending: true, hash: event.signature(), ..Link::default() };
                 account.links.insert(key.clone(), pending.clone());
                 save(account)?;
@@ -391,9 +433,10 @@ fn apply(account: &mut Account, plan: events::Plan, mut report: Report, approval
                 account.links.insert(key, link);
                 save(account)?;
                 report.written += 1;
+                publish(&report);
             }
             Err(error) => {
-                if new_entry && account.info.channel.is_some() && !account.info.provider.supports_download() && matches!(error.kind, ErrKind::RateLimited { .. } | ErrKind::Auth) {
+                if new_entry && account.info.channel.is_some() && !account.info.provider.is_dav() && matches!(error.kind, ErrKind::RateLimited { .. } | ErrKind::Auth) {
                     account.links.remove(&key);
                     save(account)?;
                 }
@@ -414,6 +457,7 @@ fn apply(account: &mut Account, plan: events::Plan, mut report: Report, approval
                     account.links.remove(&key);
                     save(account)?;
                     report.deleted += 1;
+                    publish(&report);
                 }
                 Err(error) if error.kind == ErrKind::Conflict => report.conflicts += 1,
                 Err(error) => return Err(error),

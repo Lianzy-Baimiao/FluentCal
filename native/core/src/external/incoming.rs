@@ -15,6 +15,8 @@ pub(super) struct Resource {
 
 #[derive(Default)]
 pub(super) struct Inventory {
+    pub google_sync_token: Option<String>,
+    pub google_full_scan: bool,
     pub entries: BTreeMap<String, Resource>,
     pub blocked: BTreeSet<String>,
     pub skipped: usize,
@@ -30,7 +32,7 @@ impl Inventory {
     fn proof(&self, account: &Account, policy: &Policy, doc: &Value, plan: &Plan) -> String {
         let versions: Vec<_> = self.entries.iter().map(|(uid, item)| (uid, &item.url, &item.etag)).collect();
         digest(&serde_json::to_vec(&(&account.info.id, &account.links, &account.info.options, policy, versions, &self.blocked,
-            self.skipped, &doc["tasks"], &doc["groups"], &doc["meta"]["tasks"], &plan.writes, &plan.removals)).unwrap())
+            self.skipped, &doc["tasks"], &doc["groups"], &doc["meta"]["tasks"], &plan.writes, &plan.removals, &plan.paused)).unwrap())
     }
 }
 
@@ -48,6 +50,7 @@ fn describe(task: &Task) -> String {
 
 pub(super) fn recover_uploads(account: &mut Account, plan: &mut Plan, report: &mut Report, mut inventory: Inventory) -> Result<()> {
     for (key, link) in account.links.iter_mut().filter(|(_, link)| link.pending) {
+        if plan.paused.contains(key) { continue; }
         let event = plan.writes.remove(key);
         plan.removals.remove(key);
         if let (Some(event), Some(resource)) = (event, inventory.entries.remove(&link.calendar_uid())) {
@@ -145,6 +148,11 @@ impl Changes {
         for (key, link) in &mut account.links {
             let uid = link.calendar_uid();
             let remote = inventory.entries.remove(&uid);
+            if self.plan.paused.contains(key) {
+                // Consume the UID without importing a second task. Replay changed Google entries on resume.
+                if remote.as_ref().is_none_or(|item| item.etag != link.etag) { self.report.skipped += 1; }
+                continue;
+            }
             let mut write = self.plan.writes.remove(key);
             let removing = self.plan.removals.remove(key);
             if inventory.blocked.contains(&uid) { self.report.skipped += 1; continue; }
@@ -173,8 +181,7 @@ impl Changes {
             let proof = || digest(&serde_json::to_vec(&(&account.info.id, policy, key, &link, &version,
                 &before["tasks"][&link.task], &before["meta"]["tasks"][&link.task])).unwrap());
             if let Some(task) = &local {
-                if removing || task.repeat.is_some() || task.flex.is_some() || task.is_sample()
-                    || task.extra.get("calendarSource").is_some_and(|value| value != &digest(account.info.id.as_bytes())) {
+                if removing || task.repeat.is_some() || task.flex.is_some() || task.is_sample() {
                     self.report.skipped += 1;
                     continue;
                 }
@@ -208,7 +215,8 @@ impl Changes {
                 } else if let Some(entry) = resource.entry {
                     let mut task = Task { id: link.task.clone(), group_id: (!policy.target.is_empty()).then(|| policy.target.clone()),
                         auto_postpone: Some(false), reminders: Some(Vec::new()), created_at: date::now_ms(), ..Task::default() };
-                    task.extra.insert("calendarSource".into(), Value::String(digest(account.info.id.as_bytes())));
+                    let source = link.forwarded_from.clone().unwrap_or_else(|| digest(account.info.id.as_bytes()));
+                    task.extra.insert("calendarSource".into(), Value::String(source));
                     entry.update(&mut task, options, None);
                     match self.collide(request, proof(), None, Some(&task), upload) {
                         Some(Choice::Local) => {
@@ -323,9 +331,13 @@ pub(super) fn run(account: &mut Account, store: &Store, before: &Value, plan: Pl
     let receive = policy.direction != Direction::Upload;
     if receive && (!matches!(policy.minutes, 5 | 15 | 30) || account.info.options.group.as_ref().is_some_and(|group| group != &policy.target)
         || (!policy.target.is_empty() && before["groups"].get(&policy.target).is_none())) { return Err(SyncError::config(tr("请检查下载分组和同步范围"))); }
+    if matches!(request, Request::Configure(..)) { account.google_sync_token = None; }
     account.info.policy = policy;
     let recover = !receive && account.info.provider == Provider::Qq && account.links.values().any(|link| link.pending);
-    let inventory = if receive || recover { remote.scan(account)? } else { Inventory::default() };
+    let mut inventory = if receive || recover { remote.scan(account)? } else { Inventory::default() };
+    let next_token = inventory.google_sync_token.take();
+    if inventory.google_full_scan { account.google_sync_token = None; }
+    let ignored = inventory.skipped;
     let preview = matches!(request, Request::Configure(..)).then(|| inventory.proof(account, &account.info.policy, before, &plan));
     account.info.configure_first = false;
     let mut changes = Changes { doc: Doc::from_value(before), items: Map::new(), remove_here: BTreeSet::new(),
@@ -348,9 +360,15 @@ pub(super) fn run(account: &mut Account, store: &Store, before: &Value, plan: Pl
     }
     if receive { changes.confirm_deletions(account, before, &request); }
     else if there > 0 { changes.plan.review = true; }
+    // An incremental scan reconstructs unchanged entries from the accepted links.
+    // Replay unresolved edits and deletions until a later round accepts them.
+    if changes.report.review.is_none() && changes.report.conflicts == 0 && changes.report.skipped == ignored {
+        account.google_sync_token = next_token;
+    }
     if let Some(prior) = prior_links {
         if changes.items.is_empty() && changes.plan.writes.is_empty() && changes.plan.removals.is_empty()
             && account.links == prior {
+            if account.info.provider == Provider::Google { save(account)?; }
             changes.report.linked = account.linked_count();
             changes.report.skipped += changes.plan.skipped;
             changes.report.undated = changes.plan.undated;
@@ -359,6 +377,8 @@ pub(super) fn run(account: &mut Account, store: &Store, before: &Value, plan: Pl
         begin(account)?;
     }
     if !changes.items.is_empty() || matches!(request, Request::Configure(..)) {
+        let local = changes.report.downloaded + changes.remove_here.len();
+        if local > 0 { remote.progress(super::SyncProgress::Saving(local)); }
         store.backup("pre-calendar").map_err(|_| save_failed())?;
     }
     let mut expected = store.data_gen();

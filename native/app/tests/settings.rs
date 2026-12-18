@@ -120,6 +120,49 @@ fn task(id: &str, title: &str) -> Value {
 }
 
 #[test]
+fn forwarding_requires_a_real_confirmation_each_time_and_stays_local() {
+    use fluentcal_core::external::forwarding_enabled;
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    let mut imported = task("one", "from Google");
+    imported["calendarSource"] = json!("google-source");
+    let app = start("forwarding", Some(doc_with(json!({"one":imported}))), "external");
+    let toggle = || {
+        let switch = ElementHandle::find_by_accessible_label(&app.w, "跨日历转发")
+            .find(|element| element.accessible_role() == Some(AccessibleRole::Switch)).unwrap();
+        app.click(&switch);
+    };
+    let check = |expected| {
+        assert_eq!(app.g().get_external_forwarding(), expected);
+        assert_eq!(forwarding_enabled(&app.dir), expected);
+    };
+    check(false);
+    toggle();
+    assert!(app.w.get_confirm_content().contains("已下载和以后下载"));
+    check(false);
+    app.click_button("取消");
+    check(false);
+    toggle();
+    app.click_button("确认开启");
+    check(true);
+    assert!(!app.saved().to_string().contains("forwarding"));
+    let draft = fluentcal_app::SCalendarDraft {
+        provider: "qq".into(), label: "test".into(), group: "*".into(), login: "user@example.com".into(),
+        secret: "test-only".into(), ..Default::default()
+    };
+    app.g().invoke_external_connect(draft);
+    settle();
+    assert!(app.w.get_confirm_content().contains("1 条日程"));
+    assert!(app.w.get_confirm_content().contains("已开启跨日历转发"));
+    app.click_button("取消");
+    toggle();
+    check(false);
+    toggle();
+    assert_eq!(app.w.get_confirm_primary(), "确认开启");
+    app.click_button("取消");
+    check(false);
+}
+
+#[test]
 fn external_calendar_requires_consent_and_keeps_credentials_out_of_the_document() {
     let app = start("external", Some(doc_with(json!({"one":task("one", "sample event")}))), "external");
     assert_eq!(app.g().get_page(), "external");
@@ -172,7 +215,7 @@ fn google_never_asks_regular_users_to_create_a_client() {
     if !ready {
         assert!(has("此版本未提供 Google 日历自动同步。"));
     } else {
-        app.choose("自动同步", "一次性导入（免配置）");
+        app.choose("请选择", "一次性导入（免配置）");
     }
     let out = app.dir.join("export");
     std::fs::create_dir_all(&out).unwrap();
@@ -193,7 +236,7 @@ fn google_never_asks_regular_users_to_create_a_client() {
 }
 
 #[test]
-fn google_sign_in_is_the_default_and_cancel_does_not_open_the_browser() {
+fn google_creation_requires_an_explicit_choice_and_cancel_does_not_open_the_browser() {
     use i_slint_backend_testing::ElementHandle;
     let app = start("google-preview", Some(doc_with(json!({"one":task("one", "unshared title")}))), "external");
     let ready = fluentcal_core::external::google_client_ready();
@@ -202,16 +245,18 @@ fn google_sign_in_is_the_default_and_cancel_does_not_open_the_browser() {
     app.choose("QQ 邮箱 / Foxmail", "Gmail / Google Calendar");
     let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
     app.scroll_to_bottom();
-    assert_eq!(has("预览并用 Google 登录"), ready);
+    assert!(!has("预览新建日历"));
     if !ready {
         assert!(has("预览并导出 ICS"));
         assert!(fluentcal_app::webcmd::captured_urls().is_empty());
         return;
     }
-    app.click_button("预览并用 Google 登录");
-    assert_eq!(app.w.get_confirm_primary(), "用 Google 登录");
+    app.choose("请选择", "新建独立日历");
+    app.scroll_to_bottom();
+    app.click_button("预览新建日历");
+    assert_eq!(app.w.get_confirm_primary(), "登录并新建日历");
     let preview = app.w.get_confirm_content();
-    assert!(preview.contains("Google Calendar") && preview.contains("1 条日程"));
+    assert!(preview.contains("双向同步") && preview.contains("1 条日程") && preview.contains("默认不同步删除"));
     assert!(!preview.contains("备注") && !preview.contains("提醒") && !preview.contains("unshared title"));
     assert!(!preview.contains("googleusercontent.com"));
     assert!(fluentcal_app::webcmd::captured_urls().is_empty());
@@ -235,6 +280,8 @@ fn outlook_never_exposes_app_registration_and_has_an_ics_fallback() {
     assert!(!has("客户端 ID") && !has("客户端密钥") && !has("连接名称"));
     assert!(!has("桌面应用配置") && !has("注册 Microsoft 桌面应用") && !has("查看帮助"));
     if ready {
+        assert!(!has("预览并用 Microsoft 登录"));
+        app.choose("请选择", "新建独立日历");
         app.scroll_to_bottom();
         assert!(has("预览并用 Microsoft 登录"));
         app.click_button("预览并用 Microsoft 登录");
@@ -321,9 +368,180 @@ fn shared_calendar_pairing_is_opt_in_and_does_not_create_another_calendar() {
 }
 
 #[test]
+fn qq_and_outlook_offer_only_matching_calendars_before_connecting() {
+    use i_slint_backend_testing::ElementHandle;
+    let mut doc = doc_with(json!({}));
+    let mut ids = Vec::new();
+    for provider in ["Qq", "Outlook", "CalDav", "Google"] {
+        let id = fluentcal_core::tasks::uid();
+        doc["calendarProfiles"][&id] = json!({
+            "provider":provider, "device":"Home-PC", "enabled":true, "configureFirst":false,
+            "channel":fluentcal_core::tasks::uid(),
+            "policy":{"direction":"Upload", "target":"", "minutes":5, "deletions":false},
+            "options":{"group":null,"notes":false,"reminders":false}
+        });
+        ids.push(id);
+    }
+    doc["settings"]["sync"] = json!({"provider":"github"});
+    let app = start("mixed-calendar-pairing", Some(doc), "external");
+    with(|a| a.sync.enabled = true).unwrap();
+    app.g().set_microsoft_ready(true);
+    app.w.window().set_size(slint::LogicalSize::new(1080.0, 1720.0));
+    let mut sync = app.g().get_sync();
+    sync.enabled = true;
+    sync.cloud = true;
+    app.g().set_sync(sync);
+    settle();
+    for (shares, id) in [app.g().get_qq_shares(), app.g().get_outlook_shares(), app.g().get_dav_shares(), app.g().get_google_shares()].into_iter().zip(&ids) {
+        assert_eq!(shares.row_count(), 1);
+        let share = shares.row_data(0).unwrap();
+        assert_eq!(share.value, id.as_str());
+        assert_eq!(share.detail, format!("共享编号 {}", &id[..6]));
+        assert!(app.g().get_external_accounts().iter().any(|row| row.id == id.as_str() && row.status.contains(share.detail.as_str())));
+    }
+    let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
+    assert!(has("日历配对码") && has("邮箱或用户名") && has("授权码或应用专用密码"));
+    assert!(!has("预览并连接") && !has("日历集合地址"));
+    app.scroll_to_bottom();
+    app.choose("共用已有日历", "单独连接日历");
+    assert!(has("日历集合地址"));
+    assert!(!has("日历配对码"));
+    app.scroll_to_bottom();
+    assert!(has("预览并连接"));
+    app.choose("QQ 邮箱 / Foxmail", "Outlook / Microsoft 365");
+    assert!(has("日历配对码") && has("授权并加入"));
+    assert!(!has("邮箱或用户名") && !has("预览并用 Microsoft 登录"));
+    app.choose("共用已有日历", "新建独立日历");
+    assert!(has("预览并用 Microsoft 登录") && !has("日历配对码"));
+    app.choose("Outlook / Microsoft 365", "其他 CalDAV 服务");
+    assert!(has("日历配对码") && has("日历集合地址") && has("授权码或应用专用密码"));
+    assert!(!app.dir.join("external-calendars").exists());
+}
+
+#[test]
+fn second_pc_google_pairing_never_requests_a_new_calendar() {
+    use i_slint_backend_testing::ElementHandle;
+    let mut doc = doc_with(json!({}));
+    let id = fluentcal_core::tasks::uid();
+    doc["calendarProfiles"] = json!({id.clone(): {
+        "provider":"Google", "device":"Home-PC", "enabled":true, "configureFirst":false,
+        "channel":fluentcal_core::tasks::uid(),
+        "policy":{"direction":"Upload", "target":"", "minutes":5, "deletions":false},
+        "options":{"group":null,"notes":false,"reminders":false}
+    }});
+    doc["settings"]["sync"] = json!({"provider":"github"});
+    let app = start("google-second-pc", Some(doc), "external");
+    with(|a| a.sync.enabled = true).unwrap();
+    app.g().set_google_ready(true);
+    app.w.window().set_size(slint::LogicalSize::new(920.0, 1180.0));
+    settle();
+    let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
+    app.choose("QQ 邮箱 / Foxmail", "Gmail / Google Calendar");
+    assert!(app.g().get_sync().enabled && app.g().get_sync().cloud);
+    let share = app.g().get_google_shares().row_data(0).unwrap();
+    assert_eq!(share.value, id.as_str());
+    assert_eq!(share.detail.as_str(), format!("共享编号 {}", &id[..6]));
+    assert!(app.g().get_external_accounts().row_data(0).unwrap().status.contains(share.detail.as_str()));
+    assert!(!has("预览新建日历"), "adding Google on a second PC defaults to creating another calendar");
+    assert!(has("日历配对码") && has("授权并加入"));
+    assert!(!has("同步范围"));
+    let joined = Arc::new(Mutex::new(None));
+    let captured = joined.clone();
+    app.g().on_external_connect(|_| panic!("pairing started a new calendar"));
+    app.g().on_calendar_join(move |target, code, _, _, _| {
+        *captured.lock().unwrap() = Some((target.to_string(), code.to_string()));
+    });
+    let input = ElementHandle::find_by_element_type_name(&app.w, "TextBox").find(|field| field.size().width > 0.0).unwrap();
+    app.click(&input);
+    use slint::platform::WindowEvent;
+    app.w.window().dispatch_event(WindowEvent::KeyPressed { text: "test-code".into() });
+    app.w.window().dispatch_event(WindowEvent::KeyReleased { text: "test-code".into() });
+    settle();
+    app.click_button("授权并加入");
+    assert_eq!(*joined.lock().unwrap(), Some((id, "test-code".to_owned())));
+    app.choose("共用已有日历", "新建独立日历");
+    assert!(has("预览新建日历") && !has("授权并加入"));
+    assert!(!app.dir.join("external-calendars").exists());
+}
+
+#[test]
+fn google_without_a_shared_profile_requires_a_choice_before_creation() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = start("google-choice", Some(doc_with(json!({}))), "external");
+    app.g().set_google_ready(true);
+    let has = |label: &str| ElementHandle::find_by_accessible_label(&app.w, label).next().is_some();
+    app.choose("QQ 邮箱 / Foxmail", "Gmail / Google Calendar");
+    assert!(!has("预览新建日历"));
+    app.choose("请选择", "共用已有日历");
+    assert!(!has("预览新建日历") && !has("授权并加入") && has("设备同步设置"));
+    app.choose("共用已有日历", "新建独立日历");
+    app.scroll_to_bottom();
+    assert!(has("预览新建日历") && has("连接后先选择同步方向"));
+    app.choose("新建独立日历", "一次性导入（免配置）");
+    assert!(has("预览并导出 ICS") && !has("预览新建日历"));
+}
+
+#[test]
+fn google_sync_progress_updates_on_its_own_card_and_clears_when_idle() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = start("google-progress", Some(doc_with(json!({}))), "external");
+    let mut row = fluentcal_app::SExternal {
+        id: "google".into(), name: "Google Calendar · Gmail".into(), status: "仅上传 · 全部分组".into(),
+        enabled: true, busy: true, supports_download: true, direction: "upload".into(),
+        progress_text: "正在读取外部日历…".into(), progress_value: -1.0, ..Default::default()
+    };
+    let rows = slint::ModelRc::new(slint::VecModel::from(vec![row.clone(), fluentcal_app::SExternal::default()]));
+    app.g().set_external_accounts(rows.clone());
+    let bars = || ElementHandle::find_by_element_type_name(&app.w, "ProgressBar").collect::<Vec<_>>();
+    settle();
+    assert_eq!(bars().len(), 1);
+    for (width, value) in [(920.0, 54.0), (1280.0, 56.0)] {
+        app.w.window().set_size(slint::LogicalSize::new(width, 1000.0));
+        row.progress_text = if value == 54.0 { "等待下一批 · 50 / 91 条 · 54% · 剩余 41 条" } else { "同步进度 · 51 / 91 条 · 56% · 剩余 40 条" }.into();
+        row.progress_value = value;
+        rows.set_row_data(0, row.clone());
+        settle();
+        let active = bars();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].accessible_value().unwrap(), value.to_string());
+        assert!(active[0].size().width >= 190.0 && active[0].size().height > 0.0);
+    }
+    row.busy = false;
+    row.progress_text = "".into();
+    rows.set_row_data(0, row);
+    settle();
+    assert!(bars().is_empty());
+}
+
+#[test]
+fn google_direction_preview_uses_oauth_and_defaults_to_protecting_deletions() {
+    use fluentcal_core::external::Provider;
+    let app = start("google-direction", Some(doc_with(json!({}))), "external");
+    app.w.window().set_size(slint::LogicalSize::new(920.0, 1180.0));
+    let row = fluentcal_app::SExternal {
+        id: "google".into(), name: Provider::Google.name().into(), dav: Provider::Google.is_dav(),
+        supports_download: Provider::Google.supports_download(), enabled: true, direction: "upload".into(),
+        target: "g:".into(), interval: "5".into(), ..Default::default()
+    };
+    assert!(!row.dav && row.supports_download);
+    app.g().set_external_accounts(slint::ModelRc::new(slint::VecModel::from(vec![row])));
+    let seen = Arc::new(Mutex::new(None));
+    let capture = seen.clone();
+    app.g().on_calendar_preview(move |id, mode, group, interval, deletes| {
+        *capture.lock().unwrap() = Some((id.to_string(), mode.to_string(), group.to_string(), interval.to_string(), deletes));
+    });
+    settle();
+    app.click_button("同步方向");
+    app.choose("仅上传", "双向同步");
+    app.click_button("预览变更");
+    assert_eq!(*seen.lock().unwrap(), Some(("google".into(), "both".into(), "g:".into(), "5".into(), false)));
+    assert!(!app.dir.join("external-calendars").exists());
+}
+
+#[test]
 fn existing_calendar_offers_direction_controls_without_reconnecting() {
     let app = start("direction", Some(doc_with(json!({}))), "external");
-    let row = fluentcal_app::SExternal { id: "mock".into(), name: "QQ".into(), dav: true, enabled: true,
+    let row = fluentcal_app::SExternal { id: "mock".into(), name: "QQ".into(), dav: true, supports_download: true, enabled: true,
         direction: "upload".into(), target: "g:".into(), interval: "5".into(), ..Default::default() };
     app.g().set_external_accounts(slint::ModelRc::new(slint::VecModel::from(vec![row])));
     let seen = Arc::new(Mutex::new(None));

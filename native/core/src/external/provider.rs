@@ -1,4 +1,4 @@
-use super::{check, conflict, dav, events::Event, ical, incoming, oauth, qq, remote_error, Account, Http, Link, Options, Provider, Remote, Result};
+use super::{check, conflict, dav, events::Event, google, ical, incoming, oauth, qq, remote_error, Account, Http, Link, Options, Provider, Remote, Result, SyncProgress};
 use crate::cloud::http::{enc, Resp};
 use crate::{cloud::{ErrKind, SyncError}, i18n::tr};
 use serde_json::{json, Value};
@@ -94,7 +94,8 @@ pub(super) fn create_calendar(http: &Http, account: &Account, token: &str) -> Re
     identifier(&response)
 }
 
-pub(super) struct Client {
+pub(super) struct Client<'a> {
+    notify: &'a dyn Fn(SyncProgress),
     provider: Provider,
     base: String,
     auth: String,
@@ -102,15 +103,15 @@ pub(super) struct Client {
     options: Options,
 }
 
-impl Client {
-    pub fn new(account: &Account) -> Self {
+impl<'progress> Client<'progress> {
+    pub fn new(account: &Account, notify: &'progress dyn Fn(SyncProgress)) -> Self {
         let provider = account.info.provider;
         let base = match provider {
             Provider::Qq | Provider::CalDav => account.calendar.trim_end_matches('/').to_owned(),
             Provider::Google => format!("{GOOGLE}/{}/events", enc(&account.calendar)),
             Provider::Outlook => format!("{GRAPH}/{}/events", enc(&account.calendar)),
         };
-        Self { provider, base, http: Http::calendar(), auth: String::new(), options: account.info.options.clone() }
+        Self { notify, provider, base, http: Http::calendar(), auth: String::new(), options: account.info.options.clone() }
     }
 
     pub fn authorize(&mut self, account: &mut Account) -> Result<()> {
@@ -134,12 +135,12 @@ impl Client {
     }
 
     fn is_dav(&self) -> bool {
-        matches!(self.provider, Provider::Qq | Provider::CalDav)
+        self.provider.is_dav()
     }
 
     fn url(&self, link: &Link) -> Result<String> {
         let name = match self.provider {
-            Provider::Google => link.uid.clone(),
+            Provider::Google => enc(google::event_id(link)?),
             Provider::Outlook => enc(&link.remote),
             _ if !link.remote.is_empty() => return dav::resource(&self.base, &link.remote),
             _ => format!("{}.ics", link.uid),
@@ -167,6 +168,7 @@ impl Client {
             return Ok(Some((version, item.body)));
         }
         if self.provider == Provider::Outlook { url.push_str("?$select=id,transactionId,attendees,type,isCancelled"); }
+        if self.provider == Provider::Google { url.push_str(&format!("?fields={}", enc(&google::fields(&self.options)))); }
         let response = send(self.provider, &self.http, "GET", &url, &[("Authorization", self.auth.clone())], None)?;
         if matches!(response.status, 404 | 410) { return Ok(None); }
         check_response(self.provider, &response)?;
@@ -175,8 +177,7 @@ impl Client {
         } else {
             let data = response.json().ok_or_else(remote_error)?;
             let owned = match self.provider {
-                Provider::Google => data["extendedProperties"]["private"]["fluentcal"] == link.uid && data["id"] == link.uid
-                    && data["status"] != "cancelled" && data["recurrence"].is_null(),
+                Provider::Google => google::matches_link(&data, link),
                 Provider::Outlook => data["transactionId"] == link.uid && data["id"] == link.remote && data["type"] == "singleInstance" && data["isCancelled"] == false,
                 _ => false,
             };
@@ -199,20 +200,30 @@ impl Client {
     }
 }
 
-impl incoming::Reader for Client {
+impl incoming::Reader for Client<'_> {
     fn scan(&self, account: &Account) -> Result<incoming::Inventory> {
+        let reading = |count| self.progress(SyncProgress::Reading(count));
+        reading(0);
+        if self.provider == Provider::Google {
+            return google::scan(account, &self.base, reading, |url| {
+                let response = send(self.provider, &self.http, "GET", url, &[("Authorization", self.auth.clone())], None)?;
+                if !matches!(response.status, 404 | 410) { check_response(self.provider, &response)?; }
+                Ok(response)
+            });
+        }
         let known = self.known(account)?;
         if self.provider == Provider::Qq {
             let pending_only = account.info.policy.direction == super::Direction::Upload;
-            return qq::scan(&self.http, &self.auth, &self.base, account, known, pending_only);
+            return qq::scan(&self.http, &self.auth, &self.base, account, known, pending_only, reading);
         }
         let files = dav::list(&self.http, &self.auth, &self.base, false)?;
         let mut found = incoming::Inventory::default();
         let mut total = 0usize;
-        for (url, etag) in &files {
+        for (index, (url, etag)) in files.iter().enumerate() {
             let previous = known.get(url);
             if let Some(link) = previous.filter(|link| !link.pending && link.etag == *etag) {
                 found.insert(link.calendar_uid(), url, etag, None)?;
+                if (index + 1) % 100 == 0 || index + 1 == files.len() { reading(index + 1); }
                 continue;
             }
             let response = self.http.send("GET", url, &[("Authorization", self.auth.clone())], None)?;
@@ -226,6 +237,7 @@ impl incoming::Reader for Client {
                 found.skipped += 1;
                 if let Some(link) = previous { found.blocked.insert(link.calendar_uid()); }
             }
+            reading(index + 1);
         }
         for (url, link) in known {
             if files.contains_key(&url) || found.entries.contains_key(&link.calendar_uid()) || link.pending { continue; }
@@ -240,7 +252,9 @@ impl incoming::Reader for Client {
     }
 }
 
-impl Remote for Client {
+impl Remote for Client<'_> {
+    fn progress(&self, update: SyncProgress) { (self.notify)(update); }
+
     fn write(&self, event: &Event, link: &mut Link) -> Result<()> {
         let mime = if self.is_dav() { "text/calendar; charset=utf-8" } else { "application/json" };
         let mut headers = vec![("Authorization", self.auth.clone()), ("Content-Type", mime.to_owned())];
@@ -257,6 +271,7 @@ impl Remote for Client {
         } else {
             let (version, body) = self.read(link)?.ok_or_else(conflict)?;
             if self.is_dav() { payload = ical::patch(&body, link, event, &self.options)?; }
+            if self.provider == Provider::Google { payload = google::patch(&body, link, event, &self.options)?; }
             headers.push(("If-Match", if self.provider == Provider::Qq { qq::condition(&version)? } else { version }));
             if self.is_dav() { "PUT" } else { "PATCH" }
         };
@@ -274,7 +289,9 @@ impl Remote for Client {
         }
         if link.pending && matches!(response.status, 409 | 412) && self.provider != Provider::Outlook {
             if link.hash != event.signature() { return Err(conflict()); }
-            link.etag = self.read(link)?.ok_or_else(conflict)?.0;
+            let (version, body) = self.read(link)?.ok_or_else(conflict)?;
+            if self.provider == Provider::Google && !google::matches_upload(&body, link, event, &self.options)? { return Err(conflict()); }
+            link.etag = version;
             return Ok(());
         }
         check_response(self.provider, &response)?;
@@ -301,6 +318,9 @@ impl Remote for Client {
         check_response(self.provider, &response)
     }
 }
+
+#[cfg(test)]
+mod google_tests;
 
 #[cfg(test)]
 mod tests {
@@ -362,15 +382,19 @@ mod tests {
                 reply.headers.push(("ETag", revision.into()));
                 reply.body = match provider {
                     Provider::Qq | Provider::CalDav => calls[0].4.clone(),
-                    Provider::Google => json!({"id":"123456","extendedProperties":{"private":{"fluentcal":"123456"}}}).to_string().into_bytes(),
+                    Provider::Google => {
+                        let mut item: Value = serde_json::from_slice(&calls[0].4).unwrap();
+                        item["status"] = json!("confirmed");
+                        item.to_string().into_bytes()
+                    }
                     Provider::Outlook => json!({"id":"event-id","transactionId":"123456","type":"singleInstance","isCancelled":false,"attendees":[]}).to_string().into_bytes(),
                 };
                 reply
             }).unwrap();
-            let client = Client { provider, base: format!("http://{}/events", server.addr), http: Http::calendar(), auth: "test".into(), options: Options::default() };
+            let client = Client { notify: &|_| {}, provider, base: format!("http://{}/events", server.addr), http: Http::calendar(), auth: "test".into(), options: Options::default() };
             let mut link = Link { uid: "123456".into(), pending: true, ..Link::default() };
             let doc = json!({"tasks":{"example":{"id":"example","title":"Example","start":"2026-12-13"}}});
-            let plan = events::plan(&doc, &Options::default(), &Default::default(), "2026-12-13", "").unwrap();
+        let plan = events::plan(&doc, &Options::default(), &Default::default(), "2026-12-13", "", false).unwrap();
             let event = plan.writes.values().next().unwrap();
             let started = Instant::now();
             client.write(event, &mut link).unwrap();

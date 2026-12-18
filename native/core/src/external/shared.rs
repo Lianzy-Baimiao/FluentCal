@@ -1,4 +1,4 @@
-use super::{dav, digest, oauth, profiles, provider, sync_account, vault, Account, Http, Link, Options, Policy, Provider, Report, Request, Result, Summary};
+use super::{dav, digest, oauth, profiles, provider, sync_account, vault, Account, Http, Link, Options, Policy, Provider, Report, Request, Result, Summary, SyncProgress};
 use crate::{cloud::{self, service::{calendar_remote, Cloud, Config}, ErrKind, Fetched, Remote, Rev, SyncError}, i18n::tr, store::Store, tasks};
 use aes_gcm::{aead::{Aead, KeyInit, Payload}, Aes256Gcm, Nonce};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -70,7 +70,7 @@ fn timezone() -> Result<String> {
 }
 
 pub(super) fn unavailable() -> SyncError {
-    SyncError::config(tr("无法核实多机同步记录，已停止读写邮箱。请检查设备同步位置和原连接。"))
+    SyncError::config(tr("无法核实多机同步记录，已停止读写外部日历。请检查设备同步位置和原连接。"))
 }
 
 pub(super) fn busy() -> SyncError {
@@ -170,7 +170,7 @@ impl<'a> Journal<'a> {
     }
 
     fn round(&mut self, dir: &Path, account: &mut Account, store: &Store, request: Request,
-             merge: impl Fn() -> Result<()>) -> Result<Report> {
+             notify: &dyn Fn(SyncProgress), merge: impl Fn() -> Result<()>) -> Result<Report> {
         let (mut ledger, rev) = self.read()?;
         ledger.validate(account)?;
         if ledger.closed { return Err(unavailable()); }
@@ -190,13 +190,14 @@ impl<'a> Journal<'a> {
             || profile.policy != ledger.policy { return Err(unavailable()); }
         let member = account.membership.as_mut().unwrap();
         let changed = member.in_flight.is_some() || member.revision != ledger.revision || account.links != ledger.links;
+        if changed { account.google_sync_token = None; }
         member.in_flight = None;
         member.revision = ledger.revision;
         account.links.clone_from(&ledger.links);
         if changed { vault::save(dir, account)?; }
         let mut writing = None;
         let mut original = account.clone();
-        let result = sync_account(dir, account, store, request, |active| {
+        let result = sync_account(dir, account, store, request, notify, |active| {
             if store.data_gen() != generation || active.calendar != ledger.calendar { return Err(busy()); }
             check_location(store, original.membership.as_ref().unwrap())?;
             let ticket = tasks::uid();
@@ -250,6 +251,11 @@ impl<'a> Journal<'a> {
 }
 
 pub fn sync(dir: &Path, id: &str, store: &Store, cloud: &Cloud, request: Request) -> Result<Report> {
+    sync_with_progress(dir, id, store, cloud, request, &|_| {})
+}
+
+pub fn sync_with_progress(dir: &Path, id: &str, store: &Store, cloud: &Cloud, request: Request,
+                          notify: &dyn Fn(SyncProgress)) -> Result<Report> {
     let mut account = vault::load(dir, id)?;
     if !account.info.enabled { return Err(SyncError::config(tr("同步已暂停"))); }
     let member = account.membership.as_ref().ok_or_else(unavailable)?;
@@ -257,7 +263,7 @@ pub fn sync(dir: &Path, id: &str, store: &Store, cloud: &Cloud, request: Request
     let (cfg, fingerprint) = location(store)?;
     if member.location != fingerprint { return Err(unavailable()); }
     let mut remote = calendar_remote(&cfg, &channel).map_err(cloud_error)?;
-    Journal::new(remote.as_mut(), &channel, &member.code)?.round(dir, &mut account, store, request, || merge_cloud(cloud))
+    Journal::new(remote.as_mut(), &channel, &member.code)?.round(dir, &mut account, store, request, notify, || merge_cloud(cloud))
 }
 
 pub fn code(dir: &Path, id: &str) -> Result<String> {
@@ -307,6 +313,7 @@ pub fn stop(dir: &Path, id: &str, store: &Store, cloud: &Cloud) -> Result<()> {
         journal.write(&ledger, Some(&rev))?;
     }
     account.links = ledger.links;
+    account.google_sync_token = None;
     account.info.channel = None;
     account.membership = None;
     vault::save(dir, &account)?;
@@ -345,14 +352,16 @@ fn join_calendar(dir: &Path, store: &Store, input: Join, open: impl FnOnce(Strin
     let mut account = Account {
         info: Summary {
             id: id.clone(), provider, label: provider.name().into(), options: ledger.options, policy: ledger.policy,
-            last_success: 0, linked: 0, configure_first: false, enabled: true, channel: Some(channel.to_owned()), joined: true,
+            last_success: 0, linked: 0, calendar_hint: String::new(), configure_first: false, enabled: true,
+            channel: Some(channel.to_owned()), joined: true,
         },
         membership: Some(Membership { code: input.code.trim().into(), location, revision: ledger.revision, in_flight: None }),
         calendar: ledger.calendar, links: ledger.links, login: provider.client_id().into(), refresh: String::new(), secret: String::new(),
+        google_sync_token: None,
     };
     super::check_duplicate(dir, &account)?;
     let http = Http::calendar();
-    if provider.supports_download() {
+    if provider.is_dav() {
         account.login = input.login.trim().into();
         account.secret = input.secret.trim().into();
         if account.login.is_empty() || account.login.contains(['\r', '\n', ':']) || account.secret.is_empty() {

@@ -131,7 +131,7 @@ fn calendar_settings_follow_tasks_without_authorizing_the_other_pc() {
         id: fluentcal_core::tasks::uid(), provider: Provider::Qq, label: "private@example.org".into(),
         options: Options { group: Some("work".into()), notes: true, reminders: false },
         policy: Policy { direction: Direction::Both, target: "work".into(), minutes: 15, deletions: false },
-        enabled: true, last_success: 0, linked: 91, configure_first: false, channel: None, joined: false,
+        enabled: true, last_success: 0, linked: 91, calendar_hint: String::new(), configure_first: false, channel: None, joined: false,
     };
     assert_eq!(profiles::upload_seconds(&owner), 10);
     profiles::set_upload_seconds(&owner, 30);

@@ -9,8 +9,8 @@ pub(super) struct Entry {
     pub start: String,
     pub end: String,
     pub time: Option<String>,
-    notes: String,
-    alarm: Option<i64>,
+    pub notes: String,
+    pub alarm: Option<i64>,
     duration: Option<chrono::Duration>,
 }
 
@@ -53,7 +53,7 @@ fn field(line: &str) -> Option<(String, &str, &str)> {
     None
 }
 
-enum Stamp { Day(NaiveDate), At(DateTime<Local>) }
+pub(super) enum Stamp { Day(NaiveDate), At(DateTime<Local>) }
 
 fn stamp(header: &str, value: &str) -> Option<Stamp> {
     let mut zone = None;
@@ -157,7 +157,11 @@ pub(super) fn parse(body: &[u8], options: &Options) -> Option<Entry> {
         }
     }
     if events != 1 || !stack.is_empty() || (options.reminders && alarms > 0 && (alarms != 1 || !display || alarm.is_none())) { return None; }
-    let (start, end, time, duration) = match (start?, end) {
+    entry(uid?, title?, start?, end, notes.unwrap_or_default(), alarm)
+}
+
+pub(super) fn entry(uid: String, title: String, start: Stamp, end: Option<Stamp>, notes: String, alarm: Option<i64>) -> Option<Entry> {
+    let (start, end, time, duration) = match (start, end) {
         (Stamp::Day(day), None) => (day, day, None, None),
         (Stamp::Day(day), Some(Stamp::Day(until))) if day < until => (day, until.pred_opt()?, None, None),
         (Stamp::At(begin), Some(Stamp::At(finish))) if begin < finish => {
@@ -168,9 +172,8 @@ pub(super) fn parse(body: &[u8], options: &Options) -> Option<Entry> {
         (Stamp::At(begin), None) => (begin.date_naive(), begin.date_naive(), Some(begin.format("%H:%M").to_string()), None),
         _ => return None,
     };
-    let title = title?;
     if title.trim().is_empty() || title.len() > 4096 || !date::is_iso_date(&start.to_string()) || !date::is_iso_date(&end.to_string()) || end.to_string() == "9999-12-31" { return None; }
-    Some(Entry { uid: uid?, title, start: start.to_string(), end: end.to_string(), time, notes: notes.unwrap_or_default(), alarm, duration })
+    Some(Entry { uid, title, start: start.to_string(), end: end.to_string(), time, notes, alarm, duration })
 }
 
 fn calendar_title(title: &str) -> String {
@@ -203,20 +206,20 @@ impl Entry {
     }
 }
 
-pub(super) fn patch(body: &[u8], link: &Link, event: &Event, options: &Options) -> Result<Vec<u8>> {
-    let original = parse(body, options).ok_or_else(conflict)?;
-    if original.uid != link.calendar_uid() { return Err(conflict()); }
+pub(super) fn adjusted_dates(original: &Entry, event: &Event, options: &Options) -> Result<Option<Event>> {
     let mut task = Task { id: event.task.clone(), ..Task::default() };
     original.update(&mut task, options, None);
     let current = Event::single(&task, options)?;
-    let changed_dates = current.start != event.start || current.end != event.end;
-    let changed_alarm = options.reminders && event.alarm != original.alarm;
+    if current.start == event.start && current.end == event.end { return Ok(None); }
     let mut desired = event.clone();
     if !event.all_day && !current.all_day && event.start != current.start {
         if let Some(duration) = original.duration {
             let days = |entry: &Event| -> Option<i64> {
-                let day = |value: &str| DateTime::parse_from_rfc3339(value).ok().map(|stamp| stamp.with_timezone(&Local).date_naive());
-                Some((day(&entry.end)? - day(&entry.start)?).num_days())
+                let start = DateTime::parse_from_rfc3339(&entry.start).ok()?.with_timezone(&Local);
+                let end = DateTime::parse_from_rfc3339(&entry.end).ok()?.with_timezone(&Local);
+                // A one-day task is projected as one hour, even when it crosses midnight.
+                if end - start == chrono::Duration::hours(1) { return Some(0); }
+                Some((end.date_naive() - start.date_naive()).num_days())
             };
             if days(event) == days(&current) {
                 let start = DateTime::parse_from_rfc3339(&event.start).map_err(|_| conflict())?.to_utc();
@@ -224,6 +227,16 @@ pub(super) fn patch(body: &[u8], link: &Link, event: &Event, options: &Options) 
             }
         }
     }
+    Ok(Some(desired))
+}
+
+pub(super) fn patch(body: &[u8], link: &Link, event: &Event, options: &Options) -> Result<Vec<u8>> {
+    let original = parse(body, options).ok_or_else(conflict)?;
+    if original.uid != link.calendar_uid() { return Err(conflict()); }
+    let adjusted = adjusted_dates(&original, event, options)?;
+    let changed_dates = adjusted.is_some();
+    let desired = adjusted.as_ref().unwrap_or(event);
+    let changed_alarm = options.reminders && event.alarm != original.alarm;
     let replace = |name: &str| match name {
         "DTSTAMP" | "LAST-MODIFIED" => true,
         "SUMMARY" => original.title != calendar_title(&event.title),

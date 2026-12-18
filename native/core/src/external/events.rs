@@ -54,11 +54,15 @@ impl Event {
         digest(&serde_json::to_vec(self).unwrap())
     }
 
+    pub fn google_reminders(&self) -> Value {
+        let alarms: Vec<_> = self.alarm.iter().map(|minutes| json!({"method":"popup", "minutes":minutes})).collect();
+        json!({"useDefault":false,"overrides":alarms})
+    }
+
     pub fn google(&self, uid: &str) -> Value {
         let when = |value: &str| if self.all_day { json!({"date":value}) } else { json!({"dateTime":value}) };
-        let alarms: Vec<_> = self.alarm.iter().map(|minutes| json!({"method":"popup", "minutes":minutes})).collect();
         json!({"summary":self.title,"description":self.notes,"start":when(&self.start),"end":when(&self.end),
-            "reminders":{"useDefault":false,"overrides":alarms},"extendedProperties":{"private":{"fluentcal":uid}},"transparency":"transparent"})
+            "reminders":self.google_reminders(),"extendedProperties":{"private":{"fluentcal":uid}},"transparency":"transparent"})
     }
 
     pub fn graph(&self) -> Value {
@@ -107,7 +111,7 @@ fn encode(lines: &[String]) -> String {
 
 pub fn google_ics(doc: &Value, options: &Options) -> Result<(usize, Vec<u8>)> {
     use crate::{cloud::SyncError, i18n::tr};
-    let events = plan(doc, options, &BTreeMap::new(), &date::today(), "")?.writes;
+    let events = plan(doc, options, &BTreeMap::new(), &date::today(), "", false)?.writes;
     if events.is_empty() { return Err(SyncError::config(tr("所选范围没有可导出的日程，请换一个分组。"))); }
     let mut lines = header();
     let stamp = export::stamp(date::now_ms());
@@ -126,6 +130,8 @@ pub fn google_ics(doc: &Value, options: &Options) -> Result<(usize, Vec<u8>)> {
 pub(super) struct Plan {
     pub writes: BTreeMap<String, Event>,
     pub removals: BTreeSet<String>,
+    pub forwarded_sources: BTreeMap<String, String>,
+    pub paused: BTreeSet<String>,
     pub review: bool,
     pub skipped: usize,
     pub undated: usize,
@@ -135,7 +141,8 @@ pub(super) fn key(task: &str, occurrence: &str) -> String {
     digest(&serde_json::to_vec(&(task, occurrence)).unwrap())
 }
 
-pub(super) fn plan(doc: &Value, options: &Options, links: &BTreeMap<String, Link>, today: &str, account_id: &str) -> Result<Plan> {
+pub(super) fn plan(doc: &Value, options: &Options, links: &BTreeMap<String, Link>, today: &str,
+                   account_id: &str, forwarding: bool) -> Result<Plan> {
     let mut plan = Plan::default();
     let first = date::add_days(today, -30);
     let last = date::add_days(today, 180);
@@ -145,7 +152,8 @@ pub(super) fn plan(doc: &Value, options: &Options, links: &BTreeMap<String, Link
     for (id, value) in raw {
         let task: model::Task = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
         if task.id.is_empty() || &task.id != id { return Err(invalid()); }
-        if value.get("calendarSource").is_some_and(|origin| origin != &source) || task.is_sample() || options.group.as_ref().is_some_and(|group| group != task.group_id.as_deref().unwrap_or("")) {
+        let origin = value.get("calendarSource").filter(|origin| *origin != &source);
+        if (origin.is_some() && !forwarding) || task.is_sample() || options.group.as_ref().is_some_and(|group| group != task.group_id.as_deref().unwrap_or("")) {
             plan.skipped += 1;
             continue;
         }
@@ -153,6 +161,10 @@ pub(super) fn plan(doc: &Value, options: &Options, links: &BTreeMap<String, Link
             plan.undated += 1;
             plan.skipped += 1;
             continue;
+        }
+        if let Some(origin) = origin {
+            let Some(origin) = origin.as_str() else { plan.skipped += 1; continue };
+            plan.forwarded_sources.insert(id.clone(), origin.to_owned());
         }
         if !date::is_iso_date(&task.start) || !date::is_iso_date(recur::task_end(&task)) || task.repeat.as_ref().is_some_and(|rule| rule.freq.is_none()) {
             return Err(invalid());
@@ -174,9 +186,15 @@ pub(super) fn plan(doc: &Value, options: &Options, links: &BTreeMap<String, Link
         }
     }
     for (key, link) in links {
+        // Keep the mapping while paused, including after the local task has been deleted.
+        let foreign = raw.get(&link.task).and_then(|value| value.get("calendarSource")).is_some_and(|origin| origin != &source);
+        if (link.forwarded_from.is_some() && !forwarding) || (foreign && !plan.forwarded_sources.contains_key(&link.task)) {
+            plan.paused.insert(key.clone());
+            plan.writes.remove(key);
+            continue;
+        }
         if wanted.contains(key) || (!link.occurrence.is_empty() && link.occurrence < first) { continue; }
-        if raw.get(&link.task).and_then(|value| value.get("calendarSource")).is_some_and(|origin| origin != &source) { continue; }
-        if link.uid.is_empty() { plan.review = true; }
+        if link.uid.is_empty() || link.forwarded_from.is_some() { plan.review = true; }
         if !raw.contains_key(&link.task) && doc["meta"]["tasks"].get(&link.task).and_then(Value::as_i64).is_none() { plan.review = true; }
         plan.removals.insert(key.clone());
     }

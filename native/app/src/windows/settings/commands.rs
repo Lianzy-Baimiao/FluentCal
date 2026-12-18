@@ -17,7 +17,7 @@ impl App {
     pub fn settings_action(&mut self, key: &str, arg: &str) {
         match key {
             "external-help" | "external-sync" | "external-toggle" | "external-disconnect" | "external-local" | "external-mailbox" | "external-both" | "external-reauthorize" | "external-interval"
-            | "external-share" | "external-code" | "external-stop" => self.external_action(key, arg),
+            | "external-share" | "external-code" | "external-stop" | "external-forwarding" => self.external_action(key, arg),
             "countdown-group" => {
                 let mut groups = self.doc.settings.calendar.countdown_groups.clone();
                 if groups.iter().any(|g| g == arg) { groups.retain(|g| g != arg); }

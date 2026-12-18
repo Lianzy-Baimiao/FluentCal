@@ -67,8 +67,9 @@ export struct SBackup { name: string, desc: string }
 export struct SUpcoming { key: string, title: string, desc: string }
 export struct SAddress { ip: string, text: string, note: string, url: string }
 export struct SExternal {
+    progress-text: string, progress-value: float,
     id: string, name: string, status: string, enabled: bool, busy: bool, review: bool, reauthorize: bool,
-    dav: bool, pending: bool, direction: string, target: string, fixed: bool, interval: string, deletions: bool,
+    dav: bool, supports-download: bool, pending: bool, direction: string, target: string, fixed: bool, interval: string, deletions: bool,
     conflict: string, duplicate: bool, upload: bool, shared: bool, multi: bool, joined: bool, custom-dav: bool,
 }
 export struct SCalendarDraft { provider: string, label: string, address: string, login: string, secret: string, group: string, notes: bool, reminders: bool, configure-first: bool, google-once: bool }
@@ -84,11 +85,17 @@ export global SetState {
     in property <SSync> sync;
     in property <[SExternal]> external-accounts;
     in property <string> upload-seconds;
+    in property <bool> external-forwarding;
+    in property <bool> external-busy;
     in property <[SelectOption]> external-groups;
     in property <[SelectOption]> calendar-targets;
     in property <bool> external-connecting;
     in property <string> external-error;
     in property <bool> google-ready;
+    in property <[SelectOption]> google-shares;
+    in property <[SelectOption]> outlook-shares;
+    in property <[SelectOption]> qq-shares;
+    in property <[SelectOption]> dav-shares;
     in property <bool> microsoft-ready;
     in property <string> microsoft-client;
     callback external-connect(SCalendarDraft);

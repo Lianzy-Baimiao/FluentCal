@@ -60,7 +60,7 @@ impl Devices {
         let mut remote = self.records.clone();
         let mut journal = Journal::new(&mut remote, &self.channel, &self.code)?;
         let barrier = std::cell::Cell::new(Some(before));
-        journal.round(&store.dir, &mut account, store, request, || {
+        journal.round(&store.dir, &mut account, store, request, &|_| {}, || {
             self.merge(store)?;
             if let Some(wait) = barrier.take() { wait(); }
             Ok(())
@@ -104,6 +104,20 @@ fn paired(direction: Direction, test: impl FnOnce(&Devices, &Store, &Store, &Mut
         assert!(work.flush());
         std::fs::remove_dir_all(&work.dir).unwrap();
     });
+}
+
+#[test]
+fn google_ledger_keeps_the_calendar_and_links_but_excludes_device_credentials() {
+    let mut saved = external::tests::account();
+    saved.info.provider = Provider::Google;
+    saved.google_sync_token = Some("local-only-cursor".into());
+    saved.refresh = "local-only-refresh".into();
+    saved.links.insert("key".into(), Link { original_uid: "phone1".into(), remote: "phone1".into(), ..Default::default() });
+    let ledger = Ledger::from_account(&saved, 2).unwrap();
+    let wire = serde_json::to_string(&ledger).unwrap();
+    assert!(!wire.contains("local-only") && !wire.contains(&saved.secret));
+    assert!(ledger.links == saved.links);
+    assert_eq!(ledger.calendar, saved.calendar);
 }
 
 #[test]

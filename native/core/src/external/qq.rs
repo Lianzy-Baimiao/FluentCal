@@ -128,11 +128,13 @@ pub(super) fn get(http: &Http, auth: &str, base: &str, url: &str) -> Result<Opti
     batch(http, auth, base, &[url.into()])?.remove(url).ok_or_else(remote_error)
 }
 
-pub(super) fn scan(http: &Http, auth: &str, base: &str, account: &Account, known: BTreeMap<String, &Link>, pending_only: bool) -> Result<Inventory> {
+pub(super) fn scan(http: &Http, auth: &str, base: &str, account: &Account, known: BTreeMap<String, &Link>,
+                   pending_only: bool, reading: impl Fn(usize)) -> Result<Inventory> {
     let files = dav::list(http, auth, base, true)?;
     let mut found = Inventory::default();
     let mut total = 0;
     let urls: Vec<_> = files.keys().filter(|url| !pending_only || known.get(*url).is_some_and(|link| link.pending)).cloned().collect();
+    let mut scanned = 0;
     for chunk in urls.chunks(100) {
         for (url, item) in batch(http, auth, base, chunk)? {
             let item = item.ok_or_else(remote_error)?;
@@ -150,6 +152,8 @@ pub(super) fn scan(http: &Http, auth: &str, base: &str, account: &Account, known
                 if let Some(link) = previous { found.blocked.insert(link.calendar_uid()); }
             }
         }
+        scanned += chunk.len();
+        reading(scanned);
     }
     for (url, link) in known {
         let uid = link.calendar_uid();

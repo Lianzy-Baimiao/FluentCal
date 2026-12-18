@@ -6,6 +6,17 @@ use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectDat
 
 const FOLDER: &str = "external-calendars";
 
+// Consent belongs to this PC. Shared profiles and imported backups cannot grant it.
+pub fn forwarding_enabled(dir: &Path) -> bool {
+    fs::read(dir.join(FOLDER).join("forwarding.json")).is_ok_and(|bytes| bytes == b"true")
+}
+
+pub fn set_forwarding(dir: &Path, enabled: bool) -> Result<()> {
+    let folder = dir.join(FOLDER);
+    fs::create_dir_all(&folder).map_err(|_| problem())?;
+    write_atomic(&folder.join("forwarding.json"), if enabled { b"true" } else { b"false" }).map_err(|_| problem())
+}
+
 fn problem() -> SyncError {
     SyncError::config(tr("无法读写本机加密的日历连接，请检查 Windows 用户和数据目录"))
 }
@@ -55,6 +66,12 @@ pub(super) fn list(dir: &Path) -> Result<Vec<Summary>> {
             let id = file.file_stem().and_then(|stem| stem.to_str()).ok_or_else(problem)?;
             let mut account = load(dir, id)?;
             account.info.linked = account.linked_count();
+            // DAV URLs can contain an email address. Outlook uses the connection suffix in its calendar name.
+            account.info.calendar_hint = match account.info.provider {
+                super::Provider::Google => account.calendar.chars().take(10).collect(),
+                super::Provider::Outlook => account.info.id.chars().take(6).collect(),
+                _ => super::digest(account.calendar.trim_end_matches('/').as_bytes())[..10].to_owned(),
+            };
             summaries.push(account.info);
         }
     }

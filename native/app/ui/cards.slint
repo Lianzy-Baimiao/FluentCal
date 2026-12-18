@@ -6,11 +6,14 @@ import { Theme } from "theme.slint";
 import { Glyph, Icon } from "icons.slint";
 import { Overlay, FocusRing } from "overlay.slint";
 import { Button, ButtonVariant } from "controls.slint";
+import { ProgressBar } from "forms.slint";
 
 // Title and description of a card or row.
 component CardHead inherits VerticalLayout {
     in property <string> title;
     in property <string> description;
+    in property <string> progress-text;
+    in property <float> progress-value;
     in property <bool> enabled: true;
     alignment: center;
     Text {
@@ -31,6 +34,17 @@ component CardHead inherits VerticalLayout {
             wrap: word-wrap;
             vertical-alignment: center;
         }
+    }
+    if root.progress-text != "": VerticalLayout {
+        padding-top: 6px;
+        spacing: 5px;
+        Text {
+            text: root.progress-text;
+            color: Theme.c.text-primary;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        ProgressBar { value: root.progress-value; }
     }
 }
 
@@ -62,6 +76,8 @@ export component SettingsCard inherits Rectangle {
     in property <string> icon;
     in property <string> title;
     in property <string> description;
+    in property <string> progress-text;
+    in property <float> progress-value: -1;
     in property <bool> clickable;
     in property <bool> enabled: true;
     // There is a control in @children (Slint can't tell; the gaps depend on it).
@@ -107,6 +123,8 @@ export component SettingsCard inherits Rectangle {
         height: self.preferred-height;
         title: root.title;
         description: root.description;
+        progress-text: root.progress-text;
+        progress-value: root.progress-value;
         enabled: root.enabled;
     }
     ctl := HorizontalLayout {

@@ -1,13 +1,65 @@
 use super::*;
 use serde_json::json;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-fn account() -> Account {
+pub(super) fn account() -> Account {
     Account {
-        info: Summary { id: tasks::uid(), provider: Provider::Qq, label: "test".into(), options: Options::default(), enabled: true, last_success: 0, linked: 0, policy: Policy::default(), configure_first: false, channel: None, joined: false },
+        info: Summary { id: tasks::uid(), provider: Provider::Qq, label: "test".into(), options: Options::default(), enabled: true,
+            last_success: 0, linked: 0, calendar_hint: String::new(), policy: Policy::default(), configure_first: false, channel: None, joined: false },
         calendar: "https://example.invalid/calendar/".into(), login: "example".into(), secret: "private-placeholder".into(),
-        refresh: String::new(), links: BTreeMap::new(), membership: None,
+        refresh: String::new(), links: BTreeMap::new(), membership: None, google_sync_token: None,
     }
+}
+
+#[test]
+fn calendar_hints_distinguish_dav_collections_and_match_outlook_names() {
+    let dir = std::env::temp_dir().join(format!("fluentcal-calendar-hints-{}", tasks::uid()));
+    for (provider, calendar) in [
+        (Provider::Qq, "https://dav.qq.com/private/work/"),
+        (Provider::Qq, "https://dav.qq.com/private/home/"),
+        (Provider::CalDav, "https://example.invalid/private/work/"),
+        (Provider::Outlook, "AAMkAGI-private"),
+    ] {
+        let mut saved = account();
+        saved.info.provider = provider;
+        saved.calendar = calendar.into();
+        vault::save(&dir, &saved).unwrap();
+    }
+    let rows = accounts(&dir).unwrap();
+    assert_eq!(rows.len(), 4);
+    let mut hints = std::collections::BTreeSet::new();
+    for row in rows {
+        if row.provider == Provider::Outlook {
+            assert_eq!(row.calendar_hint, &row.id[..6]);
+        } else {
+            assert_eq!(row.calendar_hint.len(), 10);
+            assert!(row.calendar_hint.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert!(!serde_json::to_string(&row).unwrap().contains(&row.calendar_hint));
+            assert!(hints.insert(row.calendar_hint));
+        }
+    }
+    let reloaded = accounts(&dir).unwrap();
+    assert!(reloaded.iter().filter(|row| row.provider.is_dav()).all(|row| hints.contains(&row.calendar_hint)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn google_calendars_show_distinct_local_ids_without_publishing_them() {
+    let dir = std::env::temp_dir().join(format!("fluentcal-google-ids-{}", tasks::uid()));
+    for prefix in ["1234567890", "abcdef0123"] {
+        let mut saved = account();
+        saved.info.provider = Provider::Google;
+        saved.calendar = format!("{prefix}-calendar-id");
+        vault::save(&dir, &saved).unwrap();
+    }
+    let rows = accounts(&dir).unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert!(matches!(row.calendar_hint.as_str(), "1234567890" | "abcdef0123"));
+        assert!(!serde_json::to_string(row).unwrap().contains(&row.calendar_hint));
+    }
+    assert_ne!(rows[0].calendar_hint, rows[1].calendar_hint);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 pub(super) fn document() -> Value {
@@ -19,11 +71,12 @@ pub(super) fn document() -> Value {
 }
 
 fn plan(account: &Account, doc: &Value) -> events::Plan {
-    events::plan(doc, &account.info.options, &account.links, "2026-12-13", &account.info.id).unwrap()
+    events::plan(doc, &account.info.options, &account.links, "2026-12-13", &account.info.id, false).unwrap()
 }
 
 #[derive(Default)]
 struct Server {
+    progress: RefCell<Vec<SyncProgress>>,
     offline: Cell<bool>,
     conflict: Cell<bool>,
     writes: Cell<usize>,
@@ -31,6 +84,8 @@ struct Server {
 }
 
 impl Remote for Server {
+    fn progress(&self, update: SyncProgress) { self.progress.borrow_mut().push(update); }
+
     fn write(&self, _: &events::Event, link: &mut Link) -> Result<()> {
         if self.offline.get() { return Err(SyncError::new(ErrKind::Network, "offline")); }
         if self.conflict.get() { return Err(conflict()); }
@@ -50,6 +105,87 @@ fn run(account: &mut Account, doc: &Value, server: &Server, approval: Option<&st
 }
 
 #[test]
+fn forwarding_requires_local_consent_and_reuses_the_same_qq_event() {
+    with_provider(Provider::Qq, |store, id, calendar| {
+        let source = digest(b"google-connection");
+        let mut doc = document();
+        doc["tasks"]["task"]["calendarSource"] = json!(source);
+        store.put("tasks", doc["tasks"].as_object().unwrap());
+        let round = || sync(&store.dir, id, store, Request::Sync(None)).unwrap();
+        assert_eq!(activate(store, id, Direction::Both, false).written, 0);
+        assert!(calendar.lock().unwrap().items.is_empty());
+        set_forwarding(&store.dir, true).unwrap();
+        assert_eq!(round().written, 1);
+        let path = calendar.lock().unwrap().writes[0].clone();
+        assert_eq!(round().written, 0);
+        set_forwarding(&store.dir, false).unwrap();
+        change(store, "task", "Google edit");
+        let paused = round();
+        assert_eq!((paused.written, paused.deleted, paused.linked), (0, 0, 1));
+        set_forwarding(&store.dir, true).unwrap();
+        assert_eq!(round().written, 1);
+        {
+            let mut server = calendar.lock().unwrap();
+            assert_eq!(server.writes, [path.clone(), path.clone()]);
+            assert_eq!(server.items.len(), 1);
+            let text = String::from_utf8(server.items[&path].1.clone()).unwrap();
+            assert!(!text.contains("private"));
+            server.set(&path, "1700000001", &text.replace("Google edit", "QQ edit"));
+        }
+        set_forwarding(&store.dir, false).unwrap();
+        assert_eq!(round().downloaded, 0);
+        assert_eq!(store.snapshot()["tasks"]["task"]["title"], "Google edit");
+        set_forwarding(&store.dir, true).unwrap();
+        assert_eq!(round().downloaded, 1);
+        assert_eq!(store.snapshot()["tasks"]["task"]["title"], "QQ edit");
+        assert_eq!(store.snapshot()["tasks"]["task"]["calendarSource"], source);
+        assert_eq!(round().written, 0);
+    });
+}
+
+#[test]
+fn forwarding_respects_target_scope_and_protects_paused_copies_after_local_deletion() {
+    let mut account = account();
+    account.info.provider = Provider::Outlook;
+    account.info.options.group = Some("work".into());
+    let mut doc = document();
+    doc["tasks"]["task"]["calendarSource"] = json!(digest(b"source"));
+    let changes = |account: &Account, doc: &Value, enabled| {
+        events::plan(doc, &account.info.options, &account.links, "2026-12-13", &account.info.id, enabled).unwrap()
+    };
+    assert!(changes(&account, &doc, true).writes.is_empty());
+    doc["tasks"]["task"]["groupId"] = json!("work");
+    let consented = changes(&account, &doc, true);
+    let event = consented.writes.values().next().unwrap();
+    assert!(event.notes.is_empty() && event.alarm.is_none());
+    let server = Server::default();
+    apply(&mut account, consented, Report::default(), None, &server, |_| Ok(()), || true).unwrap();
+    let account: Account = serde_json::from_slice(&serde_json::to_vec(&account).unwrap()).unwrap();
+    doc["tasks"].as_object_mut().unwrap().remove("task");
+    doc["meta"]["tasks"]["task"] = json!(123);
+    let paused = changes(&account, &doc, false);
+    assert!(paused.writes.is_empty() && paused.removals.is_empty());
+    let resumed = changes(&account, &doc, true);
+    assert_eq!(resumed.removals.len(), 1);
+    assert!(resumed.review);
+}
+
+#[test]
+fn forwarding_never_writes_to_a_download_only_calendar() {
+    with_provider(Provider::Qq, |store, id, calendar| {
+        let mut doc = document();
+        doc["tasks"]["task"]["calendarSource"] = json!(digest(b"other"));
+        store.put("tasks", doc["tasks"].as_object().unwrap());
+        set_forwarding(&store.dir, true).unwrap();
+        assert_eq!(activate(store, id, Direction::Download, false).written, 0);
+        assert_eq!(sync(&store.dir, id, store, Request::Sync(None)).unwrap().written, 0);
+        assert!(calendar.lock().unwrap().writes.is_empty());
+        std::fs::write(store.dir.join("external-calendars/forwarding.json"), "true-broken").unwrap();
+        assert!(!forwarding_enabled(&store.dir));
+    });
+}
+
+#[test]
 fn google_initial_upload_continues_in_batches_and_only_sends_changes() {
     let mut account = account();
     account.info.provider = Provider::Google;
@@ -61,14 +197,40 @@ fn google_initial_upload_continues_in_batches_and_only_sends_changes() {
     let server = Server::default();
     let first = run(&mut account, &doc, &server, None).unwrap();
     assert_eq!((first.written, first.more, first.linked), (50, true, 50));
+    let expected = (0..=50).map(|done| SyncProgress::Applying { done, total: 91 }).collect::<Vec<_>>();
+    assert_eq!(server.progress.take(), expected);
     let second = run(&mut account, &doc, &server, None).unwrap();
     assert_eq!((second.written, second.more, second.linked), (41, false, 91));
+    let expected = (0..=41).map(|done| SyncProgress::Applying { done, total: 41 }).collect::<Vec<_>>();
+    assert_eq!(server.progress.take(), expected);
     let unchanged = run(&mut account, &doc, &server, None).unwrap();
+    assert!(server.progress.take().is_empty());
     assert_eq!((unchanged.written, unchanged.linked), (0, 91));
     doc["tasks"]["task-9"]["title"] = json!("Edited");
     let edited = run(&mut account, &doc, &server, None).unwrap();
     assert_eq!((edited.written, edited.linked), (1, 91));
     assert_eq!((account.links.len(), server.writes.get()), (91, 92));
+}
+
+#[test]
+fn progress_only_counts_confirmed_changes_after_save() {
+    let mut account = account();
+    let server = Server::default();
+    let doc = document();
+    let changes = plan(&account, &doc);
+    let save = |a: &Account| if a.linked_count() == 0 { Ok(()) } else { Err(conflict()) };
+    assert!(apply(&mut account, changes, Report::default(), None, &server, save, || true).is_err());
+    assert_eq!(server.progress.take(), [SyncProgress::Applying { done: 0, total: 1 }]);
+    let empty = json!({"tasks":{}});
+    let mut changes = plan(&account, &empty);
+    changes.review = true;
+    let pending = apply(&mut account, changes, Report::default(), None, &server, |_| Ok(()), || true).unwrap();
+    assert!(pending.review.is_some());
+    assert!(server.progress.take().is_empty());
+    let changes = plan(&account, &empty);
+    let saved = Report { downloaded: 2, remove_here: 1, ..Default::default() };
+    apply(&mut account, changes, saved, Some(&pending.review.unwrap().1), &server, |_| Ok(()), || true).unwrap();
+    assert_eq!(server.progress.take(), [SyncProgress::Applying { done: 3, total: 4 }, SyncProgress::Applying { done: 4, total: 4 }]);
 }
 
 #[test]
