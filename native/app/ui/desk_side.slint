@@ -207,7 +207,7 @@ component SideAdd inherits Rectangle {
     callback wants-keyboard();
     callback done();
     property <float> fs: Theme.desk.fs;
-    property <bool> editing;
+    out property <bool> editing;
     border-radius: 4px;
     background: editing ? Theme.c.solid-base : ata.has-hover ? Theme.c.subtle-fill-hover : transparent;
     border-width: editing ? 1px : 0;
@@ -286,6 +286,7 @@ component SideAdd inherits Rectangle {
 }
 
 export component SidePanel inherits Rectangle {
+    out property <bool> editing: month-add.editing || someday-add.editing;
     in property <[SideRowData]> rows;
     // Where the two add boxes are in `rows`. They are drawn here, not by their rows: a row is
     // rewritten when the list above it grows, and a box rebuilt under the keyboard would close
@@ -416,7 +417,7 @@ export component SidePanel inherits Rectangle {
             border-radius: 1px;
             background: Theme.c.accent-fill;
         }
-        SideAdd {
+        month-add := SideAdd {
             x: 0;
             y: root.add-month-row * rh + 1px;
             width: flick.width;
@@ -427,7 +428,7 @@ export component SidePanel inherits Rectangle {
             wants-keyboard => { root.wants-keyboard(); }
             done => { root.leave-focus(); }
         }
-        SideAdd {
+        someday-add := SideAdd {
             x: 0;
             y: root.add-someday-row * rh + 1px;
             width: flick.width;

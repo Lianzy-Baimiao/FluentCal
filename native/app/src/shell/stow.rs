@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, LogicalPosition, PhysicalPosition, PhysicalSize};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON};
@@ -22,6 +22,7 @@ fn snap_distance(m: &Mon) -> i32 {
 pub enum Stowed {
     Tray,
     Button { window: StowWindow, anchor: Anchor },
+    Preview { anchor: Anchor, home: Rect, shown: Rect, timer: slint::Timer },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,8 +59,22 @@ impl Anchor {
     }
 
     fn rect(&self, m: &Mon) -> Rect {
-        let work = m.work;
         let (w, h) = button_size(m, self.edge);
+        self.aligned(m.work, w, h)
+    }
+
+    fn screen<'a>(&self, mons: &'a [Mon]) -> Option<&'a Mon> {
+        mons.iter().find(|m| m.name == self.monitor).or_else(|| mons.iter().find(|m| m.primary)).or(mons.first())
+    }
+
+    pub(super) fn preview_rect(&self, mons: &[Mon], home: Rect) -> Option<Rect> {
+        let to = self.screen(mons)?;
+        let size = layout::moved(home, monitor(mons, home).unwrap_or(to), to);
+        Some(self.aligned(to.work, size.w, size.h))
+    }
+
+    // The expanded calendar covers the tab, including when a corner clamps its centre.
+    fn aligned(&self, work: Rect, w: u32, h: u32) -> Rect {
         let max_x = work.x + (work.w - w) as i32;
         let max_y = work.y + (work.h - h) as i32;
         let x = work.x + (self.x.clamp(0.0, 1.0) * f64::from(work.w)).round() as i32 - w as i32 / 2;
@@ -152,7 +167,7 @@ pub(super) fn reposition(app: &App) {
     let Some(Stowed::Button { window, anchor }) = &app.stowed else { return };
     if window.get_moving() { return; }
     let mons = screens::monitors();
-    if let Some(m) = mons.iter().find(|m| m.name == anchor.monitor).or_else(|| mons.iter().find(|m| m.primary)).or(mons.first()) {
+    if let Some(m) = anchor.screen(&mons) {
         place(window, anchor, m);
     }
 }
@@ -178,6 +193,10 @@ fn cursor() -> Option<PhysicalPosition> {
     let mut p = POINT::default();
     unsafe { GetCursorPos(&mut p).ok()? };
     Some(PhysicalPosition::new(p.x, p.y))
+}
+
+fn contains(r: Rect, p: PhysicalPosition) -> bool {
+    (0..r.w as i32).contains(&(p.x - r.x)) && (0..r.h as i32).contains(&(p.y - r.y))
 }
 
 impl Drag {
@@ -292,6 +311,11 @@ fn wire(w: &StowWindow) {
         slint::winit_030::EventResult::Propagate
     });
     w.on_restore(|| run(super::summon_desk));
+    let weak = w.as_weak();
+    w.on_hover_open(move || {
+        let Some(source) = weak.upgrade() else { return };
+        run(move |app| preview(app, &source));
+    });
     // A system title-bar drag would open the Windows Snap Layouts drop zone.
     let drag = Rc::new(Cell::new(None));
     let begin = drag.clone();
@@ -354,13 +378,100 @@ pub(crate) fn refresh_face(app: &App) {
 }
 
 pub(super) fn clear(app: &mut App) {
-    if let Some(Stowed::Button { window, .. }) = app.stowed.take() { let _ = window.hide(); }
+    match app.stowed.take() {
+        Some(Stowed::Button { window, .. }) => { let _ = window.hide(); }
+        Some(Stowed::Preview { home, .. }) => {
+            desk::set_preview(false);
+            if let Some(h) = window::hwnd(app.desk.window.window()) { screens::place(h, home); }
+        }
+        _ => {}
+    }
+}
+
+fn auto_hide(app: &App, anchor: &Anchor) -> bool {
+    let d = &app.doc.settings.desk;
+    d.stow_enabled && d.stow_mode == "edge" && d.stow_auto_hide && anchor.edge.is_some()
+}
+
+pub(super) fn update_auto_hide(app: &mut App) {
+    match &app.stowed {
+        Some(Stowed::Button { window, anchor }) => window.set_auto_hide(auto_hide(app, anchor)),
+        Some(Stowed::Preview { .. }) => clear(app),
+        _ => {}
+    }
+}
+
+// A hover is temporary. Keep the original window rectangle out of the settings, just
+// like the tab's position, and leave keyboard focus with the current application.
+fn preview(app: &mut App, source: &StowWindow) {
+    let Some(Stowed::Button { window, anchor }) = &app.stowed else { return };
+    if !std::ptr::eq(source.window(), window.window()) || !auto_hide(app, anchor) || window.get_moving() { return; }
+    if desk::installed_window_gone() {
+        super::show_desk(app);
+        return;
+    }
+    let Some(h) = window::hwnd(app.desk.window.window()) else { return };
+    let Some(home) = screens::window_rect(h) else { return };
+    let Some(shown) = anchor.preview_rect(&screens::monitors(), home) else { return };
+    screens::place(h, shown);
+    desk::set_preview(true);
+    if app.desk.window.show().is_err() || window.hide().is_err() {
+        let _ = app.desk.window.hide();
+        desk::set_preview(false);
+        screens::place(h, home);
+        return;
+    }
+    let timer = slint::Timer::default();
+    let mut outside_since = None;
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(75), move || {
+        crate::app::with(|app| {
+            if collapse_due(&mut outside_since, keep_preview(app), Instant::now()) {
+                collapse(app);
+            }
+        });
+    });
+    app.stowed = Some(Stowed::Preview { anchor: anchor.clone(), home, shown, timer });
+    super::apply_desk_platform(app);
+    app.desk_side_watch();
+    app.settings_refresh();
+    super::tray_refresh(app);
+}
+
+fn collapse_due(outside_since: &mut Option<Instant>, keep_open: bool, now: Instant) -> bool {
+    if keep_open {
+        *outside_since = None;
+        return false;
+    }
+    now.duration_since(*outside_since.get_or_insert(now)) >= Duration::from_millis(300)
+}
+
+fn keep_preview(app: &App) -> bool {
+    let d = &app.desk;
+    if d.window.get_keep_expanded() || app.editor.is_some() || d.drag.is_some() || d.side_drag.is_some()
+        || app.gantt_dragging() || d.gantt.split.is_some() {
+        return true;
+    }
+    let Some(h) = window::hwnd(d.window.window()) else { return false };
+    if unsafe { GetCapture() } == h { return true; }
+    screens::window_rect(h).zip(cursor()).is_some_and(|(r, p)| contains(r, p))
+}
+
+/// Ignore an empty or cancelled drag over the preview. Only a new placement replaces home.
+pub(super) fn accept_placement(app: &mut App, r: Rect) -> bool {
+    if let Some(Stowed::Preview { shown, .. }) = &app.stowed {
+        if *shown == r { return false; }
+        app.stowed = None;
+        desk::set_preview(false);
+    }
+    true
 }
 
 fn show_button(app: &mut App, anchor: Anchor, m: &Mon) -> bool {
     window::next(window::Kind::Stow);
     let Ok(w) = StowWindow::new() else { return false };
     w.set_topmost(app.doc.settings.desk.stow_layer == "top");
+    w.set_auto_hide(auto_hide(app, &anchor));
+    w.set_wait_for_exit(w.get_auto_hide() && cursor().is_some_and(|p| contains(anchor.rect(m), p)));
     wire(&w);
     update_face(app, &w);
     place(&w, &anchor, m);
@@ -402,9 +513,7 @@ pub(crate) fn repair_layer(app: &mut App) {
     }
     let anchor = anchor.clone();
     let monitors = screens::monitors();
-    if let Some(monitor) = monitors.iter().find(|m| m.name == anchor.monitor)
-        .or_else(|| monitors.iter().find(|m| m.primary)).or(monitors.first())
-    {
+    if let Some(monitor) = anchor.screen(&monitors) {
         show_button(app, anchor, monitor);
     }
 }
@@ -422,9 +531,12 @@ pub fn collapse(app: &mut App) {
         .or_else(|| layout::default_rect(&mons)) else { return };
     let Some(m) = monitor(&mons, r).or_else(|| mons.iter().find(|m| m.primary)).or(mons.first()) else { return };
     let docked = mode == "edge";
-    let saved = app.store.setting(&format!("/desk/stowPositions/{mode}"))
-        .and_then(|v| serde_json::from_value::<Anchor>(v).ok())
-        .filter(|a| a.edge.is_some() == docked && mons.iter().any(|s| s.name == a.monitor));
+    let saved = match &app.stowed {
+        Some(Stowed::Preview { anchor, .. }) if docked => Some(anchor.clone()),
+        _ => app.store.setting(&format!("/desk/stowPositions/{mode}"))
+            .and_then(|v| serde_json::from_value::<Anchor>(v).ok())
+            .filter(|a| a.edge.is_some() == docked && mons.iter().any(|s| s.name == a.monitor)),
+    };
     let anchor = saved.unwrap_or_else(|| {
         if docked { return anchor_for(m, r, true); }
         let inset = (36.0 * m.scale).round() as i32;
@@ -443,8 +555,9 @@ pub(super) fn try_edge(app: &mut App, before: Rect) -> bool {
     let mons = screens::monitors();
     let Some(m) = monitor(&mons, after) else { return false };
     let Some(anchor) = dragged_anchor(m, before, after) else { return false };
+    let previewing = matches!(app.stowed, Some(Stowed::Preview { .. }));
     if !show_button(app, anchor.clone(), m) { return false; }
-    screens::place(h, before);
+    if !previewing { screens::place(h, before); }
     anchor.save(&app.store);
     true
 }
@@ -456,6 +569,38 @@ mod tests {
     fn screen() -> Mon {
         let rect = Rect { x: -1920, y: -200, w: 1920, h: 1080 };
         Mon { name: "second".into(), rect, work: Rect { x: -1860, w: 1860, h: 1020, ..rect }, scale: 1.5, primary: false }
+    }
+
+    #[test]
+    fn stow_preview_covers_each_tab_and_keeps_size_in_logical_pixels() {
+        let primary = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let mons = [Mon { name: "first".into(), rect: primary, work: primary, primary: true, scale: 1.0 }, screen()];
+        let m = &mons[1];
+        let home = Rect { x: 100, y: 60, w: 600, h: 450 };
+        for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+            for (x, y) in [(-1860, -200), (-1000, 300), (0, 820)] {
+                let a = Anchor::at(m, x, y, Some(edge));
+                let r = a.preview_rect(&mons, home).unwrap();
+                let tab = a.rect(m);
+                assert_eq!((r.w, r.h), (900, 675));
+                assert!(edges(r, m.work).iter().all(|(_, gap)| *gap >= 0));
+                assert!(contains(r, PhysicalPosition::new(tab.x, tab.y)));
+                assert!(contains(r, PhysicalPosition::new(tab.x + tab.w as i32 - 1, tab.y + tab.h as i32 - 1)));
+                assert_eq!(a.preview_rect(&mons, primary), Some(m.work));
+            }
+        }
+    }
+
+    #[test]
+    fn stow_preview_reentry_cancels_the_pending_close() {
+        let start = Instant::now();
+        let mut outside = None;
+        let mut due = |ms, keep| collapse_due(&mut outside, keep, start + Duration::from_millis(ms));
+        assert!(!due(0, false));
+        assert!(!due(250, true));
+        assert!(!due(400, false));
+        assert!(!due(699, false));
+        assert!(due(700, false));
     }
 
     #[test]

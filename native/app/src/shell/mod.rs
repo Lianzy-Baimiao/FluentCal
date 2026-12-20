@@ -22,7 +22,10 @@ pub fn apply_settings(app: &mut App, old: &Settings) {
     if !n.stow_enabled && app.stowed.is_some() {
         show_desk(app);
     } else if o.stow_mode != n.stow_mode && app.stowed.is_some() {
+        stow::update_auto_hide(app);
         stow::collapse(app);
+    } else if o.stow_auto_hide != n.stow_auto_hide {
+        stow::update_auto_hide(app);
     }
     if o.stow_layer != n.stow_layer {
         stow::update_layer(app);
@@ -51,7 +54,8 @@ pub fn apply_settings(app: &mut App, old: &Settings) {
     }
     // Changing where the calendar or its restore button goes does not affect its appearance.
     let look = |d: &fluentcal_core::settings::Desk| fluentcal_core::settings::Desk {
-        bounds: None, stow_enabled: false, stow_mode: String::new(), stow_layer: String::new(), stow_on_edge: false, ..d.clone()
+        bounds: None, stow_enabled: false, stow_mode: String::new(), stow_auto_hide: false,
+        stow_layer: String::new(), stow_on_edge: false, ..d.clone()
     };
     let appearance_changed = look(o) != look(n);
     if old.theme != new.theme || appearance_changed {
@@ -136,7 +140,11 @@ pub fn apply_layout(app: &mut App, startup: bool) {
     let hwnd = window::hwnd(app.desk.window.window());
     let current = if startup { None } else { hwnd.and_then(screens::window_rect) };
     // bounds is the calendar alone: the to-do column is added on its left
-    let current_cal = current.map(|c| layout::without_side(c, app.side_ext));
+    let original = match &app.stowed {
+        Some(stow::Stowed::Preview { home, .. }) => Some(*home),
+        _ => current,
+    };
+    let current_cal = original.map(|c| layout::without_side(c, app.side_ext));
     let Some(cal) = layout::target(&mons, home.as_ref(), current_cal) else { return };
     let ext = side_ext(app, &mons, cal);
     let t = match layout::monitor_at(&mons, cal).and_then(|i| mons.get(i)).filter(|_| ext > 0) {
@@ -144,6 +152,12 @@ pub fn apply_layout(app: &mut App, startup: bool) {
         None => cal,
     };
     app.side_ext = t.w.saturating_sub(cal.w);
+    // Sidebar and monitor changes resize the calendar at home and at the tab independently.
+    let t = if let Some(stow::Stowed::Preview { home, shown, anchor, .. }) = &mut app.stowed {
+        *home = t;
+        *shown = anchor.preview_rect(&mons, t).unwrap_or(t);
+        *shown
+    } else { t };
     if Some(t) == current {
         return;
     }
@@ -167,6 +181,7 @@ pub fn save_home(app: &mut App) {
         return;
     }
     let Some(r) = screens::window_rect(h).filter(|r| r.x > -20000 && r.y > -20000 && r.w >= 100 && r.h >= 100) else { return };
+    if !stow::accept_placement(app, r) { return; }
     let mons = screens::monitors();
     // what is remembered is the calendar alone, without the to-do column on its left
     let extension = side_ext(app, &mons, r).min(r.w.saturating_sub(100));
@@ -177,7 +192,7 @@ pub fn save_home(app: &mut App) {
 
 /// "显示在": moves the calendar to screen `index`, keeping its corner and logical size.
 pub fn move_to_screen(app: &mut App, index: usize) {
-    if !desk_visible(app) { show_desk(app); }
+    if !desk_visible(app) || app.stowed.is_some() { show_desk(app); }
     let Some(h) = window::hwnd(app.desk.window.window()) else { return };
     let mons = screens::monitors();
     let (Some(to), Some(r)) = (mons.get(index), screens::window_rect(h)) else { return };

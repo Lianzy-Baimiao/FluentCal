@@ -118,6 +118,16 @@ export component GeneralPage inherits VerticalLayout {
                 selected(v) => { SetState.set-str("desk.stowMode", v); }
             }
         }
+        if SetState.general.stow-enabled && SetState.general.stow-mode == "edge": SettingsCard {
+            icon: Glyph.mouse;
+            title: @tr("自动收纳");
+            description: @tr("鼠标移到贴边按钮上时展开日历，移出日历后自动收回。单击按钮可在原位置保持展开。");
+            Toggle {
+                checked: SetState.general.stow-auto-hide;
+                accessible-label: @tr("自动收纳");
+                toggled(v) => { SetState.set-bool("desk.stowAutoHide", v); }
+            }
+        }
         if SetState.general.stow-enabled: SettingsCard {
             icon: Glyph.layers;
             title: @tr("收纳按钮层级");
@@ -135,7 +145,7 @@ export component GeneralPage inherits VerticalLayout {
         if SetState.general.stow-enabled: SettingsCard {
             icon: Glyph.desktop;
             title: @tr("拖到屏幕边缘自动收纳");
-            description: @tr("解锁后，将日历拖到任一屏幕边缘松手，留下贴边按钮。展开时回到拖动前的位置。");
+            description: @tr("解锁后，将日历拖到任一屏幕边缘松手，留下贴边按钮。单击按钮回到拖动前的位置。");
             Toggle {
                 checked: SetState.general.stow-on-edge;
                 accessible-label: @tr("拖到屏幕边缘自动收纳");

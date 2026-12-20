@@ -81,6 +81,8 @@ static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
 static ACRYLIC: AtomicBool = AtomicBool::new(false);
 /// Temporarily raised by the hotkey/tray; dropped back to the desktop layer on deactivation.
 static SUMMONED: AtomicBool = AtomicBool::new(false);
+/// An edge tab raised the calendar without requesting keyboard focus.
+static PREVIEW: AtomicBool = AtomicBool::new(false);
 /// The user is typing in the calendar (see `activate_for_keyboard`); cleared on deactivation.
 static KEYBOARD: AtomicBool = AtomicBool::new(false);
 /// Setting desk.noActivate.
@@ -144,6 +146,7 @@ pub fn install(hwnd: HWND) {
 
 /// The window is gone (recreated after an Explorer restart, or quitting).
 pub fn uninstall() {
+    PREVIEW.store(false, Ordering::Relaxed);
     PLACEMENT.with_borrow_mut(UserPlacement::reset);
     DESK.store(0, Ordering::Relaxed);
 }
@@ -225,11 +228,17 @@ pub(crate) fn repair_stow_layer(hwnd: HWND, topmost: bool) {
 fn restack(hwnd: HWND, mode: PinMode) {
     let after = match mode {
         PinMode::Desktop if test_raised() => HWND_TOPMOST,
+        PinMode::Desktop | PinMode::Normal if PREVIEW.load(Ordering::Relaxed) => HWND_TOP,
         PinMode::Desktop => unsafe { desktop_insert_after(hwnd) },
         PinMode::Top => HWND_TOPMOST,
         PinMode::Normal => HWND_NOTOPMOST,
     };
     unsafe { let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+}
+
+pub(crate) fn set_preview(enabled: bool) {
+    PREVIEW.store(enabled, Ordering::Relaxed);
+    if let Some(hwnd) = desk_hwnd() { restack(hwnd, PinMode::current()); }
 }
 
 pub(crate) fn repair_desktop_owner() {
@@ -382,7 +391,10 @@ unsafe extern "system" fn subclass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         }
         WM_WINDOWPOSCHANGING => {
             let pos = &mut *(lp.0 as *mut WINDOWPOS);
-            if pos.flags.0 & SWP_NOZORDER.0 == 0 && PinMode::current() == PinMode::Desktop && !SUMMONED.load(Ordering::Relaxed) && !test_raised() {
+            if PREVIEW.load(Ordering::Relaxed) {
+                pos.flags |= SWP_NOOWNERZORDER;
+                if pos.flags.contains(SWP_SHOWWINDOW) { pos.flags |= SWP_NOACTIVATE; }
+            } else if !pos.flags.contains(SWP_NOZORDER) && PinMode::current() == PinMode::Desktop && !is_summoned() && !test_raised() {
                 pos.hwndInsertAfter = desktop_insert_after(hwnd);
                 pos.flags |= SWP_NOOWNERZORDER;
             }
@@ -513,7 +525,7 @@ pub fn summon() {
             unsafe {
                 refresh_ex_style(hwnd); // drop WS_EX_NOACTIVATE so it can take focus
                 // In front of the other windows, but not "always on top": it is a desktop calendar.
-                let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER);
             }
         }
     }

@@ -131,6 +131,9 @@ fn stow_settings_switch_live_and_keep_calendar_bounds() {
     settle();
     let g = t.g();
     assert!(!g.get_general().stow_enabled);
+    let auto_hide = || i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t.w, "自动收纳")
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Switch));
+    assert!(!g.get_general().stow_auto_hide && auto_hide().is_none());
     assert_eq!(g.get_general().stow_layer, "desktop");
     let pin_mode = g.get_general().pin_mode;
     assert!(i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t._desk, "收纳日历").next().is_none());
@@ -141,6 +144,7 @@ fn stow_settings_switch_live_and_keep_calendar_bounds() {
     t.click(&switch());
     settle();
     assert_eq!(g.get_general().stow_mode, "floating");
+    assert!(auto_hide().is_none());
     assert!(!g.get_general().stow_on_edge && !g.get_desk_hidden());
     let edge_switch = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t.w, "拖到屏幕边缘自动收纳")
         .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Switch)).unwrap();
@@ -163,6 +167,16 @@ fn stow_settings_switch_live_and_keep_calendar_bounds() {
     let tab = button();
     assert!(!icon.window().is_visible());
     assert!(!tab.get_edge().is_empty());
+    assert!(!tab.get_auto_hide());
+    t.click(&auto_hide().unwrap());
+    settle();
+    assert!(tab.get_auto_hide() && g.get_general().stow_auto_hide);
+    assert_eq!(t.saved()["settings"]["desk"]["stowAutoHide"], true);
+    t.click(&auto_hide().unwrap());
+    settle();
+    assert!(!tab.get_auto_hide());
+    t.click(&auto_hide().unwrap());
+    settle();
     assert!(tab.get_topmost());
     t.choose("始终置顶", "融入桌面");
     assert!(!tab.get_topmost() && tab.window().is_visible());
@@ -171,7 +185,11 @@ fn stow_settings_switch_live_and_keep_calendar_bounds() {
     assert!(!g.get_desk_hidden() && !tab.window().is_visible());
     t._desk.invoke_stow();
     let tab = button();
-    t.choose("屏幕边缘按钮", "仅系统托盘");
+    assert!(tab.get_auto_hide());
+    t.choose("屏幕边缘按钮", "悬浮日期图标");
+    assert!(auto_hide().is_none() && !button().get_auto_hide());
+    t.choose("悬浮日期图标", "仅系统托盘");
+    assert!(auto_hide().is_none());
     assert!(!tab.window().is_visible() && g.get_desk_hidden());
     assert!(with(|a| matches!(a.stowed, Some(Stowed::Tray))).unwrap());
     t.click(&switch());

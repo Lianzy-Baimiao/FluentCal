@@ -29,6 +29,7 @@ fn fixture_windows() -> (HWND, HWND) {
     }
 }
 
+#[track_caller]
 fn check_layer(hwnd: HWND, owner: HWND, other: HWND, topmost: bool) {
     assert_eq!(window::hwnd(button().window()), Some(hwnd));
     assert_eq!(button().get_topmost(), topmost);
@@ -132,6 +133,8 @@ fn native_stow_and_restore() {
     let mut home = Rect { x: work.x + 60, y: work.y + 30, w: px(480.0), h: px(360.0) };
     let mut previous = HWND::default();
     let mut saved_icon = None;
+    let mut saved_tab = None;
+    let mut active_before_hover = HWND::default();
     let mut step = 0;
     let failure = Rc::new(RefCell::new(None));
     let result = failure.clone();
@@ -258,6 +261,112 @@ fn native_stow_and_restore() {
                     assert!(!NATIVE_MOVE.load(Ordering::Relaxed));
                     assert!(screens::is_visible(h));
                     assert_eq!(rect(), home);
+                    app::with(|a| {
+                        a.patch_settings(json!({"desk":{"stowMode":"edge","stowAutoHide":true}}));
+                        shell::stow::collapse(a);
+                    }).unwrap();
+                }
+                11 => {
+                    let tab = button();
+                    assert!(tab.get_auto_hide());
+                    assert_eq!(tab.get_edge(), "bottom");
+                    let w = tab.window();
+                    begin_drag(w);
+                    let x = work.x + work.w as i32 - px(24.0) as i32;
+                    let y = work.y + work.h as i32 - px(70.0) as i32;
+                    drag_to(w, x, y, false);
+                    drag_to(w, x, y, true);
+                    assert_eq!(tab.get_edge(), "right");
+                    previous = window::hwnd(w).unwrap();
+                    saved_tab = screens::window_rect(previous);
+                }
+                12 => assert!(!screens::is_visible(h)),
+                13 => {
+                    assert!(!screens::is_visible(h), "drag release opened the tab");
+                    button().window().dispatch_event(WindowEvent::PointerExited);
+                }
+                14 => {
+                    active_before_hover = unsafe { GetForegroundWindow() };
+                    button().window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(10., 10.) });
+                }
+                15 => {}
+                16 => {
+                    assert!(screens::is_visible(h) && !screens::is_visible(previous), "hover should reveal the calendar");
+                    assert_eq!(unsafe { GetForegroundWindow() }, active_before_hover);
+                    assert_eq!(rect().x + rect().w as i32, work.x + work.w as i32);
+                    assert_eq!((rect().w, rect().h), (home.w, home.h));
+                    assert!(app::with(|a| matches!(a.stowed, Some(Stowed::Preview { .. }))).unwrap());
+                    desk.invoke_more_menu(10., 10., 24., 24.);
+                    assert!(desk.get_keep_expanded());
+                }
+                17 => {
+                    assert!(screens::is_visible(h));
+                    gesture(h, rect(), true);
+                }
+                18 => {
+                    assert!(app::with(|a| matches!(a.stowed, Some(Stowed::Preview { .. }))).unwrap());
+                    assert_eq!(app::with(|a| a.store.setting("/desk/bounds/x")).unwrap(), Some(json!(home.x)));
+                    app::with(|a| a.patch_settings(json!({"calendar":{"sidebar":true,"sidebarMode":"left"}}))).unwrap();
+                    assert!(rect().w > home.w);
+                    assert_eq!(rect().x + rect().w as i32, work.x + work.w as i32);
+                }
+                19 => {
+                    assert!(screens::is_visible(h), "calendar closed during menu interaction");
+                    app::with(|a| a.desk_side_set(false)).unwrap();
+                    assert_eq!(rect().w, home.w);
+                }
+                20 => {
+                    desk.invoke_close_menu();
+                    assert!(!desk.get_keep_expanded());
+                }
+                21 => assert!(screens::is_visible(h), "missing grace period"),
+                22 => {}
+                23 => {
+                    // The isolated desktop has no physical pointer over the preview.
+                    assert!(!screens::is_visible(h), "preview should close after pointer exit");
+                    assert_eq!(rect(), home);
+                    let tab = button();
+                    assert_eq!(window::hwnd(tab.window()).and_then(screens::window_rect), saved_tab);
+                    check_layer(window::hwnd(tab.window()).unwrap(), owner, other, false);
+                    tab.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(10., 10.) });
+                }
+                24 => {}
+                25 => {
+                    assert!(screens::is_visible(h));
+                    app::with(|a| a.patch_settings(json!({"desk":{"stowAutoHide":false}}))).unwrap();
+                    assert_eq!(rect(), home);
+                    assert!(app::with(|a| a.stowed.is_none()).unwrap());
+                }
+                26..=28 => assert!(screens::is_visible(h)),
+                29 => {
+                    assert_eq!(rect(), home);
+                    assert_eq!(app::with(|a| a.store.setting("/desk/bounds/x")).unwrap(), Some(json!(home.x)));
+                    app::with(|a| {
+                        a.patch_settings(json!({"desk":{"stowAutoHide":true,"stowLayer":"top"}}));
+                        shell::stow::collapse(a);
+                    }).unwrap();
+                }
+                30 => {
+                    let tab = button();
+                    check_layer(window::hwnd(tab.window()).unwrap(), owner, other, true);
+                    tab.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(10., 10.) });
+                }
+                31 => {}
+                32 => {
+                    assert!(screens::is_visible(h));
+                    gesture(h, Rect { x: work.x, ..rect() }, true);
+                }
+                33 => {
+                    let tab = button();
+                    assert_eq!(tab.get_edge(), "left");
+                    assert_eq!(rect(), home);
+                    click(tab.window(), LogicalPosition::new(10., 10.));
+                }
+                34..=36 => assert!(screens::is_visible(h)),
+                37 => {
+                    assert_eq!(rect(), home);
+                    assert!(app::with(|a| a.stowed.is_none()).unwrap());
+                    assert!(!NATIVE_MOVE.load(Ordering::Relaxed));
                     slint::quit_event_loop().unwrap();
                 }
                 _ => unreachable!(),

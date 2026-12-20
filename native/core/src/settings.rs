@@ -45,6 +45,8 @@ section!(Desk {
     stow_enabled: bool = false,
     /// Manual collapse target: floating date icon, edge tab or tray only.
     stow_mode: String = "floating".into(),
+    /// Hover to open an edge tab temporarily, then collapse on pointer exit.
+    stow_auto_hide: bool = false,
     /// The restore button can sit with the Windows desktop or above other windows.
     stow_layer: String = "desktop".into(),
     /// A drag to a work-area edge always leaves a tab, independent of the manual target.

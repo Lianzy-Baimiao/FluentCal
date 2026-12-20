@@ -7,6 +7,9 @@ export component StowWindow inherits Window {
     in property <int> day;
     in property <bool> moving;
     in property <bool> topmost;
+    in property <bool> auto-hide;
+    in-out property <bool> wait-for-exit;
+    callback hover-open();
     callback restore();
     callback begin-move(length, length) -> bool;
     callback drag-move(length, length, bool);
@@ -84,6 +87,16 @@ export component StowWindow inherits Window {
         }
     }
 
+    // Leave a short interval for a click or a drag. Releasing a drag over the tab
+    // must not open it until the pointer leaves and comes back.
+    Timer {
+        running: root.auto-hide && root.edge != "" && hit.has-hover && !root.wait-for-exit && !hit.pressed && !root.moving;
+        interval: 220ms;
+        triggered => {
+            root.wait-for-exit = true;
+            root.hover-open();
+        }
+    }
     Timer {
         running: hit.pressed && hit.track-mouse;
         interval: 12ms;
@@ -93,10 +106,16 @@ export component StowWindow inherits Window {
     hit := TouchArea {
         property <bool> track-mouse;
         mouse-cursor: root.moving ? move : pointer;
+        changed has-hover => {
+            if !self.has-hover { root.wait-for-exit = false; }
+        }
         moved => {
             if self.pressed { root.drag-move(self.mouse-x, self.mouse-y, false); }
         }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down || e.kind == PointerEventKind.up {
+                root.wait-for-exit = self.has-hover;
+            }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 self.track-mouse = root.begin-move(self.pressed-x, self.pressed-y);
             } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {

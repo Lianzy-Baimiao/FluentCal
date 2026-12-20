@@ -250,6 +250,7 @@ pub fn push(w: &SettingsWindow, doc: &Doc, info: &Info, local: &Local) {
         no_activate: d.no_activate,
         stow_enabled: d.stow_enabled,
         stow_mode: s(&d.stow_mode),
+        stow_auto_hide: d.stow_auto_hide,
         stow_layer: s(&d.stow_layer),
         stow_on_edge: d.stow_on_edge,
         toggle_key: s(&st.shortcuts.toggle),

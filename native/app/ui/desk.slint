@@ -4,7 +4,7 @@
 import { Theme, BoxShadow } from "theme.slint";
 import { Glyph, Icon } from "icons.slint";
 import { GText, Button, ButtonVariant, ButtonSize, Segmented, SegOption } from "controls.slint";
-import { GanttView } from "gantt.slint";
+import { GanttView, GanttData } from "gantt.slint";
 import { ChipData, ChipMetrics, TaskChip, TitleMeasure } from "chip.slint";
 import { Overlay, OverlayRoot, Tip, TipLayer, Flyout, DialogHost, DialogBody, Placement, FocusRing } from "overlay.slint";
 import { Menu, MenuEntry } from "menu.slint";
@@ -1150,6 +1150,10 @@ export component DeskWindow inherits Window {
     out property <bool> any-popup: menu.is-open || day-fly.is-open || ym-fly.is-open || done-fly.is-open || filter-fly.is-open || countdown-list.is-open || color-dialog.is-open;
     callback popups-changed(bool);
     changed any-popup => { root.popups-changed(self.any-popup); }
+    property <bool> side-editing;
+    out property <bool> keep-expanded: root.any-popup || confirm.is-open || group-delete.is-open
+        || root.search-open || root.quick-add-date != "" || (body.side-shown && root.side-editing)
+        || (root.view == "gantt" && GanttData.renaming != "");
     // 设置 › 日历 › 浮动待办栏的收起方式 = 点击栏外也收起: whether a press at this point of the window
     // leaves the column open. It does on the column and its handle, on the toast, and anywhere
     // while a menu, a flyout or a dialog of the calendar is open (the press is theirs).
@@ -1261,6 +1265,7 @@ export component DeskWindow inherits Window {
                 vertical-stretch: 1;
                 property <bool> grid-view: root.view != "gantt" && root.view != "list";
                 property <bool> side-shown: grid-view && root.side-open;
+                changed side-shown => { if !self.side-shown { root.side-editing = false; } }
                 // "left": the window is this much wider while the column is shown, so the calendar
                 // keeps its width; the cap is for a window that couldn't grow.
                 property <length> side-w: !side-shown ? 0 : min(200px * Theme.desk.fs, self.width * (root.side-mode == "inline" ? 0.32 : root.side-mode == "left" ? 0.45 : 0.6));
@@ -1304,6 +1309,7 @@ export component DeskWindow inherits Window {
                 }
                 // After the month so that it lies over it when it floats (设置 › 日历).
                 if body.side-shown: SidePanel {
+                    changed editing => { root.side-editing = self.editing; }
                     x: 0;
                     width: body.side-w;
                     floating: root.side-mode == "float";
