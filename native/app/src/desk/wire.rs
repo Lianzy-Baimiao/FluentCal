@@ -61,6 +61,7 @@ pub fn wire(w: &DeskWindow) {
     w.on_changes_clear(|| run(|a| a.desk_changes_clear()));
     w.on_sync_now(|| run(|a| a.cloud.request()));
     w.on_toggle_lock(|| run(|a| a.desk_toggle_lock()));
+    w.on_stow(|| run(crate::shell::stow::collapse));
     w.on_settings(|| run(|a| a.open_settings(None)));
     w.on_more_menu(|x, y, bw, bh| run(move |a| a.desk_more_menu((x, y, bw, bh))));
     w.on_pick_month(|x, y, bw, bh| run(move |a| a.desk_pick_month((x, y, bw, bh))));

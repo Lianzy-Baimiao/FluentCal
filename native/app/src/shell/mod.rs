@@ -2,6 +2,7 @@
 //! window's layer and place, the tray, hotkeys and the platform's events.
 
 pub mod events;
+pub mod stow;
 pub mod tray;
 
 use crate::app::App;
@@ -18,6 +19,14 @@ pub use tray::tray_refresh;
 pub fn apply_settings(app: &mut App, old: &Settings) {
     let new = app.doc.settings.clone();
     let (o, n) = (&old.desk, &new.desk);
+    if !n.stow_enabled && app.stowed.is_some() {
+        show_desk(app);
+    } else if o.stow_mode != n.stow_mode && app.stowed.is_some() {
+        stow::collapse(app);
+    }
+    if o.stow_layer != n.stow_layer {
+        stow::update_layer(app);
+    }
     if o.pin_mode != n.pin_mode {
         apply_desk_platform(app);
     } else {
@@ -40,9 +49,12 @@ pub fn apply_settings(app: &mut App, old: &Settings) {
     if old.mcp != new.mcp {
         app.mcp_apply();
     }
-    // The saved place (bounds) is written without telling anyone; it isn't appearance.
-    let look = |d: &fluentcal_core::settings::Desk| fluentcal_core::settings::Desk { bounds: None, ..d.clone() };
-    if old.theme != new.theme || look(o) != look(n) {
+    // Changing where the calendar or its restore button goes does not affect its appearance.
+    let look = |d: &fluentcal_core::settings::Desk| fluentcal_core::settings::Desk {
+        bounds: None, stow_enabled: false, stow_mode: String::new(), stow_layer: String::new(), stow_on_edge: false, ..d.clone()
+    };
+    let appearance_changed = look(o) != look(n);
+    if old.theme != new.theme || appearance_changed {
         app.recompute_theme();
     }
     if old.calendar.weeks_rows != new.calendar.weeks_rows || old.calendar.weeks_past != new.calendar.weeks_past || old.calendar.week_start != new.calendar.week_start {
@@ -56,7 +68,7 @@ pub fn apply_settings(app: &mut App, old: &Settings) {
     app.desk_refresh();
     // The to-do column opens to the left: the window grows or shrinks, the calendar stays.
     let side = |s: &Settings| side_shown(s) && s.calendar.sidebar_mode == "left";
-    if (side(old) != side(&new) || app.side_ext > 0 && look(o) != look(n)) && window::hwnd(app.desk.window.window()).is_some() {
+    if (side(old) != side(&new) || app.side_ext > 0 && appearance_changed) && window::hwnd(app.desk.window.window()).is_some() {
         apply_layout(app, false);
     }
     // Rows that follow their tasks need the grid's room; equal rows only the lanes.
@@ -165,6 +177,7 @@ pub fn save_home(app: &mut App) {
 
 /// "显示在": moves the calendar to screen `index`, keeping its corner and logical size.
 pub fn move_to_screen(app: &mut App, index: usize) {
+    if !desk_visible(app) { show_desk(app); }
     let Some(h) = window::hwnd(app.desk.window.window()) else { return };
     let mons = screens::monitors();
     let (Some(to), Some(r)) = (mons.get(index), screens::window_rect(h)) else { return };
@@ -186,18 +199,36 @@ pub fn desk_visible(app: &App) -> bool {
     window::hwnd(app.desk.window.window()).is_some_and(screens::is_visible)
 }
 
-fn reveal_desk(app: &mut App, summon: bool) {
-    if crate::startup::recreate_desk_if_gone(app, summon) {
-        return;
-    }
-    if !desk_visible(app) {
-        let _ = app.desk.window.show();
-        apply_desk_platform(app);
-    }
-    if summon {
-        raise_desk();
+pub fn hide_desk(app: &mut App) {
+    app.desk_close_popups();
+    if app.desk.window.hide().is_ok() {
+        stow::clear(app);
+        app.desk_side_watch();
+        app.settings_refresh();
         tray_refresh(app);
     }
+}
+
+fn reveal_desk(app: &mut App, summon: bool) {
+    if crate::startup::recreate_desk_if_gone(app, summon) {
+        if app.desk.window.window().is_visible() {
+            stow::clear(app);
+            app.settings_refresh();
+        }
+        return;
+    }
+    let hidden = !desk_visible(app);
+    if hidden {
+        if app.desk.window.show().is_err() { return; }
+        apply_desk_platform(app);
+        app.desk_side_watch();
+        app.settings_refresh();
+    }
+    stow::clear(app);
+    if summon {
+        raise_desk();
+    }
+    if hidden || summon { tray_refresh(app); }
 }
 
 pub fn show_desk(app: &mut App) {
@@ -224,9 +255,7 @@ pub fn toggle_desk(app: &mut App) {
     match PinMode::current() {
         PinMode::Desktop if pd::is_summoned() => pd::dismiss(),
         PinMode::Desktop => summon_desk(app),
-        _ => {
-            let _ = app.desk.window.hide();
-        }
+        _ => return hide_desk(app),
     }
     tray_refresh(app);
 }

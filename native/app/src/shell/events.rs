@@ -60,15 +60,18 @@ pub fn on_desk_event(app: &mut App, e: DeskEvent) {
                         app.sys = sys;
                         app.recompute_theme();
                     }
+                    // WM_SETTINGCHANGE also covers a taskbar or work-area change.
+                    super::stow::reposition(app);
                 })
             });
         }
         DeskEvent::DisplayChanged => {
             if crate::platform::desk::display_layout_due() { restore_display(app); }
         }
-        DeskEvent::MovedByUser(generation) => {
+        DeskEvent::MovedByUser(generation, origin) => {
             if let Some(restore_pending) = crate::platform::desk::finish_user_placement(generation) {
-                super::save_home(app);
+                let collapsed = !restore_pending && origin.is_some_and(|r| super::stow::try_edge(app, r));
+                if !collapsed { super::save_home(app); }
                 if restore_pending { restore_display(app); }
                 check_position(app);
             }
@@ -91,6 +94,7 @@ fn check_position(app: &mut App) {
 
 fn restore_display(app: &mut App) {
     super::apply_layout(app, false);
+    super::stow::reposition(app);
     super::tray_refresh(app);
 }
 
@@ -123,6 +127,7 @@ pub fn tick(app: &mut App) {
         return;
     }
     let prev = std::mem::replace(&mut app.day, today.clone());
+    super::stow::refresh_face(app);
     let ui = &mut app.desk.ui;
     if ui.cursor == start_of_month(&prev) {
         ui.cursor = start_of_month(&today);

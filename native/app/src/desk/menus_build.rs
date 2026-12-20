@@ -79,6 +79,9 @@ pub fn day(app: &App, date: &str) -> Vec<Entry> {
 pub fn more(app: &App) -> Vec<Entry> {
     let s = &app.doc.settings;
     let mut v = vec![shortcut(item("new", tr("新建任务…"), "add"), "Ctrl+N"), shortcut(item("search", tr("搜索"), "search"), "Ctrl+F")];
+    if s.desk.stow_enabled {
+        v.push(item("stow", tr("收纳日历"), "remove"));
+    }
     if app.sync.enabled {
         v.push(item("syncNow", tr("立即同步"), "sync"));
     }

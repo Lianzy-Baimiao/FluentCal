@@ -106,6 +106,7 @@ impl App {
         let info = self.settings_info();
         if let Some(s) = &self.settings_win {
             view::push(&s.window, &self.doc, &info, &s.local);
+            s.window.global::<SetState>().set_desk_hidden(!self.desk.window.window().is_visible());
             if s.local.page == "external" { self.external_push(&s.window); }
         }
         self.group_delete_refresh(crate::group_delete::Host::Settings);

@@ -94,10 +94,8 @@ impl App {
             "lock" => self.desk_toggle_lock(),
             "appearance" => self.open_settings(Some("appearance")),
             "settings" => self.open_settings(None),
-            "hide" => {
-                let _ = slint::ComponentHandle::hide(&self.desk.window);
-                crate::shell::tray_refresh(self);
-            }
+            "stow" => crate::shell::stow::collapse(self),
+            "hide" => crate::shell::hide_desk(self),
             "quit" => crate::startup::quit(self),
             x => {
                 if let Some(m) = x.strip_prefix("theme:") {

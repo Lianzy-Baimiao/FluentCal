@@ -86,6 +86,8 @@ export global Theme {
     // Flyouts and menus: 0.2 blurs what is behind them (backdrop-filter: blur(30px)), which the
     // software renderer can't; the fill over the window background stands in for it.
     out property <color> flyout-solid: over(c.flyout-fill, c.solid-base);
+    out property <color> flyout-hover: over(c.subtle-fill-hover, flyout-solid);
+    out property <color> flyout-pressed: over(c.subtle-fill-pressed, flyout-solid);
     // `top` painted over an opaque `below` (source-over).
     pure function over(top: color, below: color) -> color {
         let a = top.alpha / 255;

@@ -27,7 +27,15 @@ pub fn push_all(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, room: Optio
     let c = &doc.settings.calendar;
     w.set_view(c.view.clone().into());
     w.set_locked(doc.settings.desk.locked);
+    w.set_stow_enabled(doc.settings.desk.stow_enabled);
     w.set_title_text(vm::view_title(doc, ui, today).into());
+    if c.view == "weeks" {
+        use fluentcal_core::date::parts;
+        let (start, end) = vm::shown_range(doc, ui);
+        let (_, sm, sd) = parts(&start);
+        let (_, em, ed) = parts(&end);
+        w.set_short_range(format!("{sm}/{sd} – {em}/{ed}").into());
+    }
     w.set_countdown_marked(c.countdown_marked);
     w.set_countdown_holiday(c.holiday_countdown);
     w.set_countdown_festival(c.countdown_festival);

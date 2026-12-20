@@ -9,6 +9,7 @@ use crate::app::App;
 
 /// The theme changed: every open settings/editor window follows (each adds its line here).
 pub fn retheme(app: &mut App) {
+    crate::shell::stow::refresh_face(app);
     app.editor_retheme();
     app.settings_retheme();
 }

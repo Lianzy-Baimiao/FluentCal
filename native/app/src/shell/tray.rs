@@ -20,8 +20,9 @@ pub fn tray_refresh(app: &mut App) {
     tray::set_tip(tr(if crate::platform::isolated() { "FluentCal 桌面日历（开发版）" } else { "FluentCal 桌面日历" }));
     let s = &app.doc.settings;
     let (view, pin) = (s.calendar.view.as_str(), s.desk.pin_mode.as_str());
+    let visible = super::desk_visible(app);
     let mut items = vec![
-        check("toggle", tr("显示日历"), super::desk_visible(app)),
+        check("toggle", tr("显示日历"), visible),
         cmd("new", tr("新建任务…")),
         Item::Separator,
         Item::Sub {
@@ -33,6 +34,9 @@ pub fn tray_refresh(app: &mut App) {
             items: vec![check("pin:desktop", tr("嵌入桌面"), pin == "desktop"), check("pin:top", tr("始终置顶"), pin == "top"), check("pin:normal", tr("普通窗口"), pin == "normal")],
         },
     ];
+    if visible && s.desk.stow_enabled {
+        items.insert(1, cmd("stow", tr("收纳日历")));
+    }
     let cloud = matches!(s.sync.provider.as_str(), "webdav" | "github" | "gitee");
     if cloud && s.sync.enabled {
         items.insert(2, cmd("syncNow", tr("立即同步")));
@@ -61,13 +65,9 @@ pub fn on_tray(app: &mut App, e: TrayEvent) {
     };
     crate::platform::desk::allow_foreground();
     match id.as_str() {
-        "toggle" => {
-            if super::desk_visible(app) {
-                let _ = slint::ComponentHandle::hide(&app.desk.window);
-            } else {
-                super::show_desk(app);
-            }
-        }
+        "toggle" if super::desk_visible(app) => return super::hide_desk(app),
+        "toggle" => return super::summon_desk(app),
+        "stow" => return super::stow::collapse(app),
         "new" => app.open_editor_new(None),
         "settings" => app.open_settings(None),
         "syncNow" => app.cloud.request(),
@@ -89,7 +89,6 @@ pub fn on_tray(app: &mut App, e: TrayEvent) {
                 app.patch_settings(json!({ "desk": { "pinMode": pin } }));
             } else if let Some(i) = id.strip_prefix("screen:").and_then(|i| i.parse().ok()) {
                 super::move_to_screen(app, i);
-                super::show_desk(app);
             }
         }
     }

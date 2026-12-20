@@ -1,0 +1,111 @@
+import { Theme } from "theme.slint";
+import { Icon, Glyph } from "icons.slint";
+
+// A compact restore control that follows the app's current Fluent theme.
+export component StowWindow inherits Window {
+    in property <string> edge;
+    in property <int> day;
+    in property <bool> moving;
+    in property <bool> topmost;
+    callback restore();
+    callback begin-move(length, length) -> bool;
+    callback drag-move(length, length, bool);
+    callback poll-mouse();
+    callback cancel-move();
+    callback context-menu();
+
+    property <brush> face-fill: hit.pressed ? Theme.flyout-pressed
+        : hit.has-hover ? Theme.flyout-hover : Theme.flyout-solid;
+
+    title: @tr("展开日历");
+    no-frame: true;
+    always-on-top: root.topmost;
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    accessible-role: button;
+    accessible-label: @tr("展开日历");
+    accessible-action-default => { root.restore(); }
+
+    if edge == "": Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 12px;
+        background: root.face-fill;
+        border-width: 1px;
+        border-color: hit.has-hover ? Theme.c.accent-fill : Theme.c.surface-stroke-flyout;
+        animate background { duration: Theme.dur-fast; easing: cubic-bezier(0, 0, 0, 1); }
+        animate border-color { duration: Theme.dur-fast; easing: cubic-bezier(0, 0, 0, 1); }
+
+        Rectangle {
+            x: (parent.width - 18px) / 2;
+            y: 8px;
+            width: 18px;
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.c.accent-fill;
+        }
+
+        Text {
+            x: 0;
+            y: 10px;
+            width: parent.width;
+            height: parent.height - 10px;
+            text: root.day;
+            color: Theme.c.text-primary;
+            font-family: Theme.font-display;
+            font-weight: 600;
+            font-size: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if edge != "": Rectangle {
+        background: root.face-fill;
+        border-width: 1px;
+        border-color: hit.has-hover ? Theme.c.accent-fill : Theme.c.surface-stroke-flyout;
+        border-top-left-radius: root.edge == "right" || root.edge == "bottom" ? 10px : 0px;
+        border-top-right-radius: root.edge == "left" || root.edge == "bottom" ? 10px : 0px;
+        border-bottom-left-radius: root.edge == "right" || root.edge == "top" ? 10px : 0px;
+        border-bottom-right-radius: root.edge == "left" || root.edge == "top" ? 10px : 0px;
+        animate background { duration: Theme.dur-fast; easing: cubic-bezier(0, 0, 0, 1); }
+        animate border-color { duration: Theme.dur-fast; easing: cubic-bezier(0, 0, 0, 1); }
+
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            glyph: root.edge == "left" ? Glyph.chevron-right
+                : root.edge == "right" ? Glyph.chevron-left
+                : root.edge == "top" ? Glyph.chevron-down : Glyph.chevron-up;
+            color: hit.has-hover ? Theme.c.accent-text : Theme.c.text-secondary;
+        }
+    }
+
+    Timer {
+        running: hit.pressed && hit.track-mouse;
+        interval: 12ms;
+        triggered => { root.poll-mouse(); }
+    }
+
+    hit := TouchArea {
+        property <bool> track-mouse;
+        mouse-cursor: root.moving ? move : pointer;
+        moved => {
+            if self.pressed { root.drag-move(self.mouse-x, self.mouse-y, false); }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                self.track-mouse = root.begin-move(self.pressed-x, self.pressed-y);
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.drag-move(self.mouse-x, self.mouse-y, true);
+            } else if e.kind == PointerEventKind.cancel {
+                root.cancel-move();
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && !self.pressed {
+                root.context-menu();
+            }
+        }
+    }
+}

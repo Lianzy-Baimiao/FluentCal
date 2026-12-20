@@ -28,6 +28,7 @@ pub struct App {
     pub tokens: Tokens,
     pub style: DeskStyle,
     pub desk: DeskLive,
+    pub stowed: Option<crate::shell::stow::Stowed>,
     /// The desk window's undo history (0.2: each window had its own).
     pub history: History,
     /// 最近更改 (GitHub #11): the last changes, to take one back later.

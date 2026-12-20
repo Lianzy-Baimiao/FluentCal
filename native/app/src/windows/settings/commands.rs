@@ -36,10 +36,9 @@ impl App {
                 }
                 self.settings_refresh();
             }
-            "desk-hide" => {
-                let _ = slint::ComponentHandle::hide(&self.desk.window);
-                crate::shell::tray_refresh(self);
-            }
+            "desk-hide" => crate::shell::hide_desk(self),
+            "desk-stow" => crate::shell::stow::collapse(self),
+            "desk-show" => crate::shell::summon_desk(self),
             "move-to-screen" => {
                 if let Ok(i) = arg.parse::<usize>() {
                     crate::shell::move_to_screen(self, i);

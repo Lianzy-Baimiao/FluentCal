@@ -120,6 +120,85 @@ fn task(id: &str, title: &str) -> Value {
 }
 
 #[test]
+fn stow_settings_switch_live_and_keep_calendar_bounds() {
+    use fluentcal_app::shell::{self, stow::Stowed};
+    use fluentcal_app::platform::tray::TrayEvent;
+    let mut doc = doc_with(json!({}));
+    let bounds = json!({"x": 30, "y": 80, "w": 760, "h": 560});
+    doc["settings"]["desk"] = json!({"bounds": bounds});
+    let t = start("stow", Some(doc), "general");
+    t.w.window().set_size(slint::LogicalSize::new(980., 1400.));
+    settle();
+    let g = t.g();
+    assert!(!g.get_general().stow_enabled);
+    assert_eq!(g.get_general().stow_layer, "desktop");
+    let pin_mode = g.get_general().pin_mode;
+    assert!(i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t._desk, "收纳日历").next().is_none());
+    t._desk.invoke_stow();
+    assert!(!g.get_desk_hidden());
+    let switch = || i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t.w, "启用日历收纳")
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Switch)).unwrap();
+    t.click(&switch());
+    settle();
+    assert_eq!(g.get_general().stow_mode, "floating");
+    assert!(!g.get_general().stow_on_edge && !g.get_desk_hidden());
+    let edge_switch = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t.w, "拖到屏幕边缘自动收纳")
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Switch)).unwrap();
+    t.click(&edge_switch);
+    t.click_button("立即收纳");
+    let button = || with(|app| match &app.stowed {
+        Some(Stowed::Button { window, .. }) => window.clone_strong(),
+        _ => panic!("expected a restore button"),
+    }).unwrap();
+    let icon = button();
+    assert!(g.get_desk_hidden() && icon.window().is_visible());
+    assert_eq!(icon.get_edge(), "");
+    assert!(!icon.get_topmost());
+    assert_eq!(icon.get_day(), fluentcal_core::date::parts(&fluentcal_core::date::today()).2 as i32);
+    t.choose("融入桌面", "始终置顶");
+    assert!(icon.get_topmost() && icon.window().is_visible());
+    assert_eq!(g.get_general().pin_mode, pin_mode);
+    assert_eq!(t.saved()["settings"]["desk"]["stowLayer"], "top");
+    t.choose("悬浮日期图标", "屏幕边缘按钮");
+    let tab = button();
+    assert!(!icon.window().is_visible());
+    assert!(!tab.get_edge().is_empty());
+    assert!(tab.get_topmost());
+    t.choose("始终置顶", "融入桌面");
+    assert!(!tab.get_topmost() && tab.window().is_visible());
+    assert_eq!(g.get_general().pin_mode, pin_mode);
+    tab.invoke_restore();
+    assert!(!g.get_desk_hidden() && !tab.window().is_visible());
+    t._desk.invoke_stow();
+    let tab = button();
+    t.choose("屏幕边缘按钮", "仅系统托盘");
+    assert!(!tab.window().is_visible() && g.get_desk_hidden());
+    assert!(with(|a| matches!(a.stowed, Some(Stowed::Tray))).unwrap());
+    t.click(&switch());
+    settle();
+    assert!(!g.get_desk_hidden());
+    assert!(with(|a| a.stowed.is_none()).unwrap());
+    assert!(i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t._desk, "收纳日历").next().is_none());
+    assert!(i_slint_backend_testing::ElementHandle::find_by_accessible_label(&t.w, "立即收纳").next().is_none());
+    t.click(&switch());
+    settle();
+    t._desk.invoke_stow();
+    assert!(g.get_desk_hidden());
+    with(|app| shell::tray::on_tray(app, TrayEvent::Click)).unwrap();
+    assert!(!g.get_desk_hidden());
+    with(|app| app.menu_act(&fluentcal_app::desk::menus::Target::More, "stow")).unwrap();
+    assert!(g.get_desk_hidden());
+    t.click_button("展开日历");
+    assert!(!g.get_desk_hidden());
+    assert!(with(|a| a.stowed.is_none()).unwrap());
+    let saved = t.saved();
+    assert_eq!(saved["settings"]["desk"]["bounds"], bounds);
+    assert_eq!(saved["settings"]["desk"]["stowMode"], "tray");
+    assert_eq!(saved["settings"]["desk"]["stowLayer"], "desktop");
+    assert_eq!(saved["settings"]["desk"]["stowOnEdge"], true);
+}
+
+#[test]
 fn forwarding_requires_a_real_confirmation_each_time_and_stays_local() {
     use fluentcal_core::external::forwarding_enabled;
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};

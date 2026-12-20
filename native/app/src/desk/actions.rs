@@ -299,7 +299,7 @@ impl App {
     pub fn desk_side_watch(&mut self) {
         use crate::platform::{desk as pd, outside};
         // (no window of its own under the testing backend: nothing to watch)
-        let on = crate::shell::side_closes_outside(&self.doc.settings) && pd::desk_hwnd().is_some();
+        let on = crate::shell::side_closes_outside(&self.doc.settings) && self.desk.window.window().is_visible() && pd::desk_hwnd().is_some();
         pd::watch_presses(on);
         // (posted: the hook answers at once, whatever closing the column takes; the press is
         // another window's and waits for nothing of ours)

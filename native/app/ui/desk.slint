@@ -534,11 +534,13 @@ component MonthView inherits TouchArea {
 // and the tool buttons. Narrow windows drop the less used buttons (its container queries).
 component TitleBar inherits Rectangle {
     in property <string> title;
+    in property <string> short-range;
     in property <string> view;
     // The list view: "upcoming" (近期) | "all" (所有), shown as tabs instead of the title.
     in property <string> list-range;
     callback set-list-range(string);
     in property <bool> locked;
+    in property <bool> stow-enabled;
     in property <bool> sync-enabled;
     in property <bool> sync-busy;
     in property <bool> sync-failed;
@@ -559,6 +561,7 @@ component TitleBar inherits Rectangle {
     callback changes();
     callback sync-now();
     callback toggle-lock();
+    callback stow();
     callback settings();
     callback more-menu(length, length, length, length);
     // Adjust mode: a press on the empty title bar moves the window.
@@ -567,16 +570,22 @@ component TitleBar inherits Rectangle {
     // is left beside the title and paging (the multi-week title is the longest): the view switch
     // (four choices since the list view, 170px) with search, lock and more needs 300px; 今天 and
     // 设置 (and 同步) are the first to go when it gets narrow, as in 0.2.
-    property <length> room: root.width - 6px - left.preferred-width;
+    // Reserve a direct collapse button on small screens before optional actions.
+    property <length> available: root.width - 6px - left.preferred-width;
+    property <bool> compact: root.width < 400px;
+    property <bool> short-weeks: view == "weeks" && root.width < 220px + 274px * fs + filter-room;
+    property <length> button-space: compact ? 26px : 34px;
+    property <bool> show-stow: root.stow-enabled && available >= 3 * button-space + filter-room + 14px;
+    property <length> room: available - (show-stow ? button-space : 0);
     // The group filter's button stands after the view switch when there is room for it (it is
     // in the ⋯ menu too; not in the Gantt chart, which has its own 只显示分组). While it filters
     // it is always there, so that hidden tasks aren't overlooked: the view switch goes sooner
     // then, and at the narrowest it takes the search button's place (搜索 is in ⋯, and Ctrl+F).
     property <bool> can-filter: root.view != "gantt";
-    property <length> filter-room: can-filter && root.filter-on ? 34px : 0;
+    property <length> filter-room: can-filter && root.filter-on ? button-space : 0;
     property <bool> mid: room > 300px + filter-room;
     property <bool> show-filter: can-filter && (root.filter-on || room > 300px + 34px);
-    property <bool> show-search: filter-room == 0 || room > 102px + 34px;
+    property <bool> show-search: !(compact && short-weeks && root.filter-on) && room >= 3 * button-space + filter-room + 14px;
     // 最近更改 comes with them (it is in the ⋯ menu too)
     property <bool> wide: room > 300px + (can-filter ? 34px : 0) + 52px + 34px + 34px + (root.sync-enabled ? 34px : 0);
     property <float> fs: Theme.desk.fs;
@@ -604,11 +613,13 @@ component TitleBar inherits Rectangle {
                 alignment: start;
                 cross-axis-alignment: center;
                 if root.view == "list": ListRangeTabs {
+                    fs: root.compact ? min(1, root.fs) : root.fs;
                     value: root.list-range;
                     selected(v) => { root.set-list-range(v); }
                 }
                 if root.view != "list": title-btn := Rectangle {
                     property <bool> is-button: root.view == "month";
+                    max-width: max(66px, root.width - (root.view == "gantt" ? 0px : 2 * button-space + 4px) - 3 * button-space - filter-room - 22px);
                     height: 32px;
                     border-radius: 4px;
                     background: is-button && tta.has-hover ? Theme.c.subtle-fill-hover : transparent;
@@ -620,7 +631,8 @@ component TitleBar inherits Rectangle {
                         spacing: 4px;
                         cross-axis-alignment: center;
                         GText {
-                            text: root.title;
+                            text: root.short-weeks ? root.short-range : root.title;
+                            overflow: elide;
                             font-family: Theme.desk.font-family;
                             font-size: 18px * fs;
                             font-weight: 600;
@@ -633,21 +645,21 @@ component TitleBar inherits Rectangle {
                     }
                     property <int> tip-token: -1;
                     tta := TouchArea {
-                        enabled: title-btn.is-button;
+                        enabled: title-btn.is-button || root.short-weeks;
                         changed has-hover => {
-                            if self.has-hover && title-btn.is-button {
-                                title-btn.tip-token = Tip.enter(@tr("选择年月"), title-btn.absolute-position.x, title-btn.absolute-position.y, title-btn.width, title-btn.height, false);
+                            if self.has-hover {
+                                title-btn.tip-token = Tip.enter(title-btn.is-button ? @tr("选择年月") : root.title, title-btn.absolute-position.x, title-btn.absolute-position.y, title-btn.width, title-btn.height, true);
                             } else {
                                 Tip.leave(title-btn.tip-token);
                             }
                         }
-                        clicked => { root.pick-month(title-btn.absolute-position.x, title-btn.absolute-position.y, title-btn.width, title-btn.height); }
+                        clicked => { if title-btn.is-button { root.pick-month(title-btn.absolute-position.x, title-btn.absolute-position.y, title-btn.width, title-btn.height); } }
                     }
                 }
                 Rectangle { width: 2px; }
                 if root.view != "gantt" && root.view != "list": Button {
                     variant: ButtonVariant.subtle;
-                    size: ButtonSize.icon;
+                    size: root.compact ? ButtonSize.compact-icon : ButtonSize.icon;
                     icon: Glyph.chevron-left;
                     foreground: Theme.desk.text-color;
                     accessible-label: root.view == "weeks" ? @tr("上一周") : @tr("上个月");
@@ -657,7 +669,7 @@ component TitleBar inherits Rectangle {
                 }
                 if root.view != "gantt" && root.view != "list": Button {
                     variant: ButtonVariant.subtle;
-                    size: ButtonSize.icon;
+                    size: root.compact ? ButtonSize.compact-icon : ButtonSize.icon;
                     icon: Glyph.chevron-right;
                     foreground: Theme.desk.text-color;
                     accessible-label: root.view == "weeks" ? @tr("下一周") : @tr("下个月");
@@ -696,7 +708,7 @@ component TitleBar inherits Rectangle {
             if mid: Rectangle { width: 2px; }
             if show-filter: filter-btn := Button {
                 variant: ButtonVariant.subtle;
-                size: ButtonSize.icon;
+                size: root.compact ? ButtonSize.compact-icon : ButtonSize.icon;
                 icon: Glyph.filter;
                 foreground: Theme.desk.text-color;
                 // red, on a tinted ground, while some tasks are hidden
@@ -709,7 +721,7 @@ component TitleBar inherits Rectangle {
             }
             if show-search: Button {
                 variant: ButtonVariant.subtle;
-                size: ButtonSize.icon;
+                size: root.compact ? ButtonSize.compact-icon : ButtonSize.icon;
                 icon: Glyph.search;
                 foreground: Theme.desk.text-color;
                 accessible-label: @tr("搜索 (Ctrl+F)");
@@ -758,7 +770,7 @@ component TitleBar inherits Rectangle {
             }
             Button {
                 variant: ButtonVariant.subtle;
-                size: ButtonSize.icon;
+                size: root.compact ? ButtonSize.compact-icon : ButtonSize.icon;
                 icon: root.locked ? Glyph.lock : Glyph.unlock;
                 color-override: root.locked ? transparent : Theme.c.accent-text;
                 foreground: Theme.desk.text-color;
@@ -777,9 +789,19 @@ component TitleBar inherits Rectangle {
                 tip-bottom: true;
                 clicked => { root.settings(); }
             }
+            if show-stow: Button {
+                variant: ButtonVariant.subtle;
+                size: root.compact ? ButtonSize.compact-icon : ButtonSize.icon;
+                icon: Glyph.remove;
+                foreground: Theme.desk.text-color;
+                accessible-label: @tr("收纳日历");
+                tip: self.accessible-label;
+                tip-bottom: true;
+                clicked => { root.stow(); }
+            }
             more-btn := Button {
                 variant: ButtonVariant.subtle;
-                size: ButtonSize.icon;
+                size: root.compact ? ButtonSize.compact-icon : ButtonSize.icon;
                 icon: Glyph.more;
                 foreground: Theme.desk.text-color;
                 accessible-label: @tr("更多");
@@ -892,8 +914,10 @@ export component DeskWindow inherits Window {
     callback custom-color-commit(bool, string);
     public function open-custom-color() { color-dialog.open(); }
     in property <string> title-text;
+    in property <string> short-range;
     in property <string> view: "month";
     in property <bool> locked: true;
+    in property <bool> stow-enabled;
     in-out property <bool> countdown-filter-mode;
     in property <bool> read-only;
     in property <[WeekData]> weeks;
@@ -986,6 +1010,7 @@ export component DeskWindow inherits Window {
     callback search();
     callback sync-now();
     callback toggle-lock();
+    callback stow();
     callback settings();
     // 不定日待办 (GitHub #7): the column left of the month and multi-week views
     in property <bool> side-open;
@@ -1180,10 +1205,12 @@ export component DeskWindow inherits Window {
                 spacing: 4px;
                 tb := TitleBar {
                     title: root.title-text;
+                    short-range: root.short-range;
                     view: root.view;
                     list-range: root.list-range;
                     set-list-range(r) => { root.set-list-range(r); }
                     locked: root.locked;
+                    stow-enabled: root.stow-enabled;
                     sync-enabled: root.sync-enabled;
                     sync-busy: root.sync-busy;
                     sync-failed: root.sync-failed;
@@ -1200,6 +1227,7 @@ export component DeskWindow inherits Window {
                     changes => { root.changes-toggle-open(); }
                     sync-now => { root.sync-now(); }
                     toggle-lock => { root.toggle-lock(); }
+                    stow => { root.stow(); }
                     settings => { root.settings(); }
                     more-menu(x, y, w, h) => { root.more-menu(x, y, w, h); }
                     pick-month(x, y, w, h) => { root.pick-month(x, y, w, h); }

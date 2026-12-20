@@ -41,6 +41,14 @@ section!(Desk {
     click_through: bool = false,
     /// Desktop mode: clicks don't activate the window (keeps Win+D working).
     no_activate: bool = true,
+    /// The collapse button and the edge-collapse gesture are opt-in.
+    stow_enabled: bool = false,
+    /// Manual collapse target: floating date icon, edge tab or tray only.
+    stow_mode: String = "floating".into(),
+    /// The restore button can sit with the Windows desktop or above other windows.
+    stow_layer: String = "desktop".into(),
+    /// A drag to a work-area edge always leaves a tab, independent of the manual target.
+    stow_on_edge: bool = false,
     acrylic: bool = false,
     /// "auto" (follows the theme) or #RRGGBB
     bg_color: String = "auto".into(),
@@ -250,6 +258,12 @@ impl Settings {
         let mut merged = merge_defaults(&defaults, v);
         migrate_today_highlight(&mut merged, v);
         let mut settings: Settings = serde_json::from_value(merged).unwrap_or_default();
+        if !matches!(settings.desk.stow_mode.as_str(), "floating" | "edge" | "tray") {
+            settings.desk.stow_mode = "floating".into();
+        }
+        if !matches!(settings.desk.stow_layer.as_str(), "desktop" | "top") {
+            settings.desk.stow_layer = "desktop".into();
+        }
         if !crate::i18n::valid_preference(&settings.general.language) {
             settings.general.language = "system".into();
         }

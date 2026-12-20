@@ -146,6 +146,7 @@ pub fn build(local: PathBuf) -> Result<App, String> {
         tokens,
         style,
         desk: DeskLive::new(w, ui),
+        stowed: None,
         history: Default::default(),
         changes: fluentcal_core::changelog::ChangeLog::new(Some(local.join("changes.json"))),
         reminders,
@@ -269,10 +270,7 @@ fn show_desk_window(app: &mut App, summon_on_show: bool) {
     shell::apply_layout(app, true);
     app.desk.window.window().on_close_requested(|| {
         // Alt+F4 on the calendar hides it; the program stays in the tray.
-        run(|app| {
-            let _ = app.desk.window.hide();
-            shell::tray_refresh(app);
-        });
+        run(shell::hide_desk);
         slint::CloseRequestResponse::KeepWindowShown
     });
     let _ = app.desk.window.show();
@@ -294,6 +292,7 @@ pub fn ensure_desk_window(app: &mut App) {
     if app.desk.window.window().is_visible() && !recreate_desk_if_gone(app, false) {
         pd::repair_desktop_owner();
     }
+    shell::stow::repair_layer(app);
 }
 
 pub(crate) fn recreate_desk_if_gone(app: &mut App, summon_on_show: bool) -> bool {

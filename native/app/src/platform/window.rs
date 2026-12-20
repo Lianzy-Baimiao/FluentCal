@@ -17,6 +17,8 @@ pub enum Kind {
     Aux,
     /// Reminder cards: no taskbar button, never activated.
     Popup,
+    /// The stow control chooses its own desktop or topmost layer.
+    Stow,
 }
 
 thread_local! {
@@ -34,7 +36,7 @@ pub fn attributes(a: winit::window::WindowAttributes) -> winit::window::WindowAt
     use winit::platform::windows::WindowAttributesExtWindows;
     let kind = NEXT.with(|n| n.replace(Kind::Aux));
     match kind {
-        Kind::Desk => a.with_active(false).with_skip_taskbar(true).with_transparent(true).with_decorations(false),
+        Kind::Desk | Kind::Stow => a.with_active(false).with_skip_taskbar(true).with_transparent(true).with_decorations(false),
         Kind::Popup => a.with_active(false).with_skip_taskbar(true).with_transparent(true).with_decorations(false).with_window_level(winit::window::WindowLevel::AlwaysOnTop),
         Kind::Aux => a.with_transparent(true),
     }

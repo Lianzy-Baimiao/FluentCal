@@ -90,6 +90,67 @@ export component GeneralPage inherits VerticalLayout {
     }
     SettingsGroup {
         first: false;
+        title: @tr("日历收纳");
+        SettingsCard {
+            icon: Glyph.calendar-day;
+            title: @tr("启用日历收纳");
+            description: @tr("开启后，在日历标题栏和菜单中显示收纳入口。");
+            Toggle {
+                checked: SetState.general.stow-enabled;
+                accessible-label: @tr("启用日历收纳");
+                toggled(v) => { SetState.set-bool("desk.stowEnabled", v); }
+            }
+        }
+        if SetState.general.stow-enabled: SettingsCard {
+            icon: Glyph.calendar-day;
+            title: @tr("收纳方式");
+            description: SetState.general.stow-mode == "tray" ? @tr("只保留系统托盘图标。点击托盘图标或按快捷键展开日历。")
+                : SetState.general.stow-mode == "edge" ? @tr("拖动按钮，松手时自动贴到最近的屏幕边缘。单击展开日历。")
+                : @tr("拖近屏幕边缘自动吸附，拖离后可自由放置。单击展开日历。");
+            Select {
+                width: 166px;
+                value: SetState.general.stow-mode;
+                options: [
+                    { value: "floating", label: @tr("悬浮日期图标") },
+                    { value: "edge", label: @tr("屏幕边缘按钮") },
+                    { value: "tray", label: @tr("仅系统托盘") },
+                ];
+                selected(v) => { SetState.set-str("desk.stowMode", v); }
+            }
+        }
+        if SetState.general.stow-enabled: SettingsCard {
+            icon: Glyph.layers;
+            title: @tr("收纳按钮层级");
+            description: @tr("融入桌面时，按钮位于其他应用窗口下方；始终置顶时，按钮覆盖其他应用窗口。");
+            Select {
+                width: 166px;
+                value: SetState.general.stow-layer;
+                options: [
+                    { value: "desktop", label: @tr("融入桌面") },
+                    { value: "top", label: @tr("始终置顶") },
+                ];
+                selected(v) => { SetState.set-str("desk.stowLayer", v); }
+            }
+        }
+        if SetState.general.stow-enabled: SettingsCard {
+            icon: Glyph.desktop;
+            title: @tr("拖到屏幕边缘自动收纳");
+            description: @tr("解锁后，将日历拖到任一屏幕边缘松手，留下贴边按钮。展开时回到拖动前的位置。");
+            Toggle {
+                checked: SetState.general.stow-on-edge;
+                accessible-label: @tr("拖到屏幕边缘自动收纳");
+                toggled(v) => { SetState.set-bool("desk.stowOnEdge", v); }
+            }
+        }
+        if SetState.general.stow-enabled: SettingsCard {
+            icon: Glyph.remove;
+            title: @tr("收纳日历");
+            description: @tr("也可以点击日历标题栏的“−”或在“更多”菜单中收纳。");
+            Button { text: SetState.desk-hidden ? @tr("展开日历") : @tr("立即收纳"); clicked => { SetState.action(SetState.desk-hidden ? "desk-show" : "desk-stow"); } }
+        }
+    }
+    SettingsGroup {
+        first: false;
         title: @tr("快捷键");
         SettingsCard {
             icon: Glyph.keyboard;

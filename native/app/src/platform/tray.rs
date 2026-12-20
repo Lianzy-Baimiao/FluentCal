@@ -43,7 +43,9 @@ fn data(hwnd: HWND, tip: &str) -> NOTIFYICONDATAW {
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let (cx, cy) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-        d.hIcon = LoadImageW(Some(hinst.into()), PCWSTR_ICON_1, IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR)
+        // Collapse and restore both refresh the tray. Reuse the executable's icon instead
+        // of allocating an owned HICON and its bitmaps on every refresh.
+        d.hIcon = LoadImageW(Some(hinst.into()), PCWSTR_ICON_1, IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
             .map(|h| HICON(h.0))
             .or_else(|_| LoadIconW(None, IDI_APPLICATION))
             .unwrap_or_default();

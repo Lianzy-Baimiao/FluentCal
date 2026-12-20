@@ -16,6 +16,40 @@ struct T {
 }
 
 #[test]
+fn stow_and_restore_from_each_narrow_title_bar() {
+    use fluentcal_app::shell::stow::Stowed;
+    let t = start("stow-narrow", Some(doc_with(&[], json!({"desk":{"fontScale":130,"stowEnabled":true}}))));
+    t.w.window().set_size(slint::LogicalSize::new(360.0, 280.0));
+    for view in ["month", "weeks", "gantt", "list"] {
+        with(|app| app.desk_set_view(view)).unwrap();
+        settle();
+        let collapse = t.find("收纳日历");
+        let more = t.find("更多");
+        assert!(collapse.absolute_position().x + collapse.size().width <= more.absolute_position().x, "{view}");
+        assert!(more.absolute_position().x + more.size().width <= 360.0, "{view}");
+        t.click("收纳日历");
+        let icon = with(|app| match &app.stowed {
+            Some(Stowed::Button { window, .. }) => window.clone_strong(),
+            _ => panic!("no floating icon in {view}"),
+        }).unwrap();
+        let w = icon.window();
+        let button = PointerEventButton::Left;
+        let position = LogicalPosition::new(16.0, 16.0);
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        let position = LogicalPosition::new(23.0, 18.0);
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        assert!(icon.get_moving());
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert!(!icon.get_moving() && w.is_visible() && !t.w.window().is_visible());
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert!(!w.is_visible() && t.w.window().is_visible());
+        assert_eq!(t.w.get_view(), view);
+    }
+}
+
+#[test]
 fn desktop_normalizes_pasted_line_breaks_without_editing_titles() {
     let today = fluentcal_core::date::today();
     let raw = "发布  v2\r\n\r\n  检查\r接口\n数据\u{85}说明\u{2028}甲\u{2029}乙\u{b}丙\u{c}丁";

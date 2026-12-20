@@ -452,7 +452,7 @@ export component AgendaList inherits Rectangle {
 export component ListRangeTabs inherits HorizontalLayout {
     in property <string> value;
     callback selected(string);
-    property <float> fs: Theme.desk.fs;
+    in property <float> fs: Theme.desk.fs;
     spacing: 2px;
     accessible-role: tab-list;
     for o in [{ value: "upcoming", label: @tr("近期"), tip: @tr("今天和之后几天的任务") }, { value: "all", label: @tr("所有"), tip: @tr("全部任务，包括以前的（每个重复任务列一次）") }]: tab-item := Rectangle {

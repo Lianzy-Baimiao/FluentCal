@@ -57,7 +57,7 @@ pub enum DeskEvent {
     /// A screen was added, removed or rearranged (sent twice: 1 s and 4 s later).
     DisplayChanged,
     /// End of a move or resize by the user: the new home.
-    MovedByUser(u64),
+    MovedByUser(u64, Option<fluentcal_core::layout::Rect>),
     /// The window moved or changed size (any cause).
     Moved,
     DpiChanged,
@@ -95,6 +95,7 @@ static PRESS_WATCH: AtomicBool = AtomicBool::new(false);
 static ON_PRESS: OnceLock<Box<dyn Fn(i32, i32) + Send + Sync>> = OnceLock::new();
 
 const SUBCLASS_ID: usize = 0xFC01;
+const STOW_SUBCLASS_ID: usize = 0xFC02;
 const DESTROYED: isize = -1;
 const WM_APP_RESTORE_LAYER: u32 = WM_APP + 1;
 const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
@@ -163,6 +164,61 @@ unsafe fn desktop_insert_after(hwnd: HWND) -> HWND {
         Ok(previous) if !topmost(previous) => previous,
         _ if topmost(hwnd) => HWND_NOTOPMOST,
         _ => HWND_TOP,
+    }
+}
+
+// The restore button has its own layer, independent of the calendar's mode and hotkey.
+fn stow_style(ex: u32, topmost: bool) -> u32 {
+    let ex = (ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) & !WS_EX_APPWINDOW.0;
+    if topmost { ex | WS_EX_TOPMOST.0 } else { ex & !WS_EX_TOPMOST.0 }
+}
+
+unsafe extern "system" fn stow_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, data: usize) -> LRESULT {
+    let topmost = data != 0;
+    match msg {
+        WM_STYLECHANGING if wp.0 as i32 == GWL_EXSTYLE.0 => {
+            let style = &mut *(lp.0 as *mut STYLESTRUCT);
+            style.styleNew = stow_style(style.styleNew, topmost);
+        }
+        WM_WINDOWPOSCHANGING => {
+            let pos = &mut *(lp.0 as *mut WINDOWPOS);
+            if !pos.flags.contains(SWP_NOZORDER) {
+                pos.hwndInsertAfter = if topmost { HWND_TOPMOST } else { desktop_insert_after(hwnd) };
+                pos.flags |= SWP_NOOWNERZORDER;
+            }
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+pub(crate) fn set_stow_layer(hwnd: HWND, topmost: bool) {
+    unsafe {
+        // Reusing this subclass ID updates the per-window flag on a live settings change.
+        let _ = SetWindowSubclass(hwnd, Some(stow_proc), STOW_SUBCLASS_ID, topmost as usize);
+        let owner = if topmost { HWND::default() } else { progman().unwrap_or_default() };
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0 as isize);
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, stow_style(ex, topmost) as isize);
+        let after = if topmost { HWND_TOPMOST } else { desktop_insert_after(hwnd) };
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags);
+    }
+}
+
+pub(crate) fn repair_stow_layer(hwnd: HWND, topmost: bool) {
+    unsafe {
+        let owner = GetWindow(hwnd, GW_OWNER).ok();
+        let owner_ok = if topmost {
+            owner.is_none()
+        } else {
+            progman().map_or(true, |expected| owner == Some(expected))
+        };
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let style_ok = ex == stow_style(ex, topmost);
+        if !owner_ok || !style_ok {
+            set_stow_layer(hwnd, topmost);
+        }
     }
 }
 
@@ -381,10 +437,14 @@ unsafe extern "system" fn subclass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             }
         }
         // Track a user drag or resize through the deferred save of its final rectangle.
-        WM_ENTERSIZEMOVE if desk_hwnd() == Some(hwnd) => PLACEMENT.with_borrow_mut(UserPlacement::begin),
+        WM_ENTERSIZEMOVE if desk_hwnd() == Some(hwnd) => {
+            let origin = super::screens::window_rect(hwnd);
+            PLACEMENT.with_borrow_mut(|p| p.start_at(origin));
+        }
+        WM_MOVING if desk_hwnd() == Some(hwnd) => PLACEMENT.with_borrow_mut(UserPlacement::moving),
         WM_EXITSIZEMOVE if desk_hwnd() == Some(hwnd) => {
             let generation = PLACEMENT.with_borrow_mut(UserPlacement::end_message);
-            emit(DeskEvent::MovedByUser(generation));
+            emit(DeskEvent::MovedByUser(generation, PLACEMENT.with_borrow(UserPlacement::move_origin)));
         }
         m if m != 0 && m == MSG_TASKBAR_CREATED.load(Ordering::Relaxed) => reattach_later(),
         _ => {}

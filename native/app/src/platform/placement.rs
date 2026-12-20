@@ -1,8 +1,12 @@
+use fluentcal_core::layout::Rect;
+
 #[derive(Default)]
 pub(super) struct UserPlacement {
     generation: u64,
     active: bool,
     restore_pending: bool,
+    origin: Option<Rect>,
+    moving: bool,
 }
 
 impl UserPlacement {
@@ -11,6 +15,21 @@ impl UserPlacement {
     pub(super) fn begin(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.active = true;
+        self.origin = None;
+        self.moving = false;
+    }
+
+    pub(super) fn start_at(&mut self, origin: Option<Rect>) {
+        self.begin();
+        self.origin = origin;
+    }
+
+    pub(super) fn moving(&mut self) {
+        self.moving = true;
+    }
+
+    pub(super) fn move_origin(&self) -> Option<Rect> {
+        self.origin.filter(|_| self.active && self.moving && !self.restore_pending)
     }
 
     pub(super) fn display_due(&mut self) -> bool {
@@ -41,6 +60,22 @@ impl UserPlacement {
 mod tests {
     use super::UserPlacement;
     use fluentcal_core::layout::{target, Home, Mon, Rect};
+
+    #[test]
+    fn only_a_real_move_can_collapse_the_calendar() {
+        let rect = Rect { x: 50, y: 60, w: 800, h: 600 };
+        let mut p = UserPlacement::default();
+        p.start_at(Some(rect));
+        assert_eq!(p.move_origin(), None, "resize or simple click");
+        p.moving();
+        assert_eq!(p.move_origin(), Some(rect));
+        assert!(!p.display_due());
+        assert_eq!(p.move_origin(), None, "monitor rearranged during move");
+        let end = p.end_message();
+        assert_eq!(p.finish(end), Some(true));
+        p.start_at(Some(rect));
+        assert_eq!(p.move_origin(), None, "no stale move on next resize");
+    }
 
     #[test]
     fn a_native_gesture_does_not_schedule_monitor_enumeration_per_position() {
