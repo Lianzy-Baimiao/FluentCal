@@ -80,6 +80,14 @@ fn push_week_rows(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, room: Opt
     sync::weeks(&w.get_weeks(), weeks, |model| w.set_weeks(model));
 }
 
+/// Re-lays week rows without probing Slint for smart title wrapping (used for throttled
+/// fit-rows updates during a live resize gesture; the full pass runs on WM_EXITSIZEMOVE).
+fn push_week_rows_fast(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, room: Option<vm::Room>, tokens: &Tokens) {
+    use slint::Model;
+    let weeks = vm::weeks(doc, ui, today, room, tokens, |_| false).iter().collect();
+    sync::weeks(&w.get_weeks(), weeks, |model| w.set_weeks(model));
+}
+
 fn sync_grid_capacity(w: &DeskWindow, doc: &Doc, ui: &DeskUi, today: &str, room: &mut Option<vm::Room>, tokens: &Tokens) -> bool {
     let calendar = &doc.settings.calendar;
     let next = room_of(w, calendar.fit_rows, calendar.title_wrap_mode == "smart");

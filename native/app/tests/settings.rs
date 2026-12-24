@@ -1041,6 +1041,28 @@ fn confirmation_buttons_work_when_clicked() {
     assert_eq!(t.saved()["tasks"].as_object().unwrap().keys().collect::<Vec<_>>(), vec!["z"]);
 }
 
+#[test]
+fn auto_rotate_color_setting_toggles_and_hides_default_color_card() {
+    use i_slint_backend_testing::ElementHandle;
+    let t = start("auto-rotate-setting", Some(doc_with(json!({}))), "calendar");
+    t.w.window().set_size(slint::LogicalSize::new(980.0, 2400.0));
+    settle();
+    assert!(!t.g().get_calendar().auto_rotate_color);
+    assert!(ElementHandle::find_by_accessible_label(&t.w, "颜色").next().is_some());
+
+    t.g().invoke_set_bool("tasks.autoRotateColor".into(), true);
+    settle();
+    assert!(t.g().get_calendar().auto_rotate_color);
+    assert_eq!(t.saved()["settings"]["tasks"]["autoRotateColor"], json!(true));
+    assert!(ElementHandle::find_by_accessible_label(&t.w, "颜色").next().is_none());
+
+    t.g().invoke_set_bool("tasks.autoRotateColor".into(), false);
+    settle();
+    assert!(!t.g().get_calendar().auto_rotate_color);
+    assert_eq!(t.saved()["settings"]["tasks"]["autoRotateColor"], json!(false));
+    assert!(ElementHandle::find_by_accessible_label(&t.w, "颜色").next().is_some());
+}
+
 /// An in-memory WebDAV folder (user u, password pw).
 fn dav_server() -> (String, Arc<Mutex<(bool, Option<Vec<u8>>)>>) {
     let state = Arc::new(Mutex::new((false, None::<Vec<u8>>)));

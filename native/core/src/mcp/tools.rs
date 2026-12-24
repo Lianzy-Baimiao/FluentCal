@@ -1029,7 +1029,7 @@ fn build(c: &Ctx, f: &Args, today: &str, order: f64, now: i64) -> Result<Task, S
     };
     patch(c, &mut t, f)?;
     let (color, reminders) = (t.color.is_some() || !f.contains_key("color"), t.reminders.is_some() || !f.contains_key("reminders"));
-    let mut t = make_task(c.doc, t, Some(order), now);
+    let mut t = crate::tasks::make_task_in_batch(c.doc, c.made, t, Some(order), now);
     if !color {
         t.color = None;
     }

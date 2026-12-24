@@ -4,6 +4,7 @@ use fluentcal_core::layout::Rect;
 pub(super) struct UserPlacement {
     generation: u64,
     active: bool,
+    in_size_move: bool,
     restore_pending: bool,
     origin: Option<Rect>,
     moving: bool,
@@ -12,9 +13,12 @@ pub(super) struct UserPlacement {
 impl UserPlacement {
     pub(super) fn position_notice_due(&self) -> bool { !self.active }
 
+    pub(super) fn in_size_move(&self) -> bool { self.in_size_move }
+
     pub(super) fn begin(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.active = true;
+        self.in_size_move = true;
         self.origin = None;
         self.moving = false;
     }
@@ -42,12 +46,14 @@ impl UserPlacement {
 
     pub(super) fn end_message(&mut self) -> u64 {
         if !self.active { self.begin(); }
+        self.in_size_move = false;
         self.generation
     }
 
     pub(super) fn finish(&mut self, generation: u64) -> Option<bool> {
         if !self.active || self.generation != generation { return None; }
         self.active = false;
+        self.in_size_move = false;
         Some(std::mem::take(&mut self.restore_pending))
     }
 
@@ -56,10 +62,99 @@ impl UserPlacement {
     }
 }
 
+/// Tracks the user's acrylic preference separately from its live DWM accent state.
+/// Windows' legacy ACCENT_ENABLE_ACRYLICBLURBEHIND (state 4) stalls DWM during a native
+/// move/resize modal loop, so it is suspended on WM_ENTERSIZEMOVE and restored on WM_EXITSIZEMOVE.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AcrylicState {
+    enabled: bool,
+    suspended: bool,
+}
+
+impl AcrylicState {
+    pub(super) fn set(&mut self, enable: bool, in_size_move: bool) -> Option<u32> {
+        let was_applied = self.enabled && !self.suspended;
+        self.enabled = enable;
+        self.suspended = enable && in_size_move;
+        let now_applied = self.enabled && !self.suspended;
+        if now_applied {
+            Some(4)
+        } else if was_applied {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn begin_gesture(&mut self) -> Option<u32> {
+        if self.enabled && !self.suspended {
+            self.suspended = true;
+            return Some(0);
+        }
+        None
+    }
+
+    pub(super) fn end_gesture(&mut self) -> Option<u32> {
+        if self.suspended {
+            self.suspended = false;
+            if self.enabled {
+                return Some(4);
+            }
+        }
+        None
+    }
+
+    pub(super) fn reset_gesture(&mut self) {
+        self.suspended = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::UserPlacement;
+    use super::{AcrylicState, UserPlacement};
     use fluentcal_core::layout::{target, Home, Mon, Rect};
+
+    #[test]
+    fn acrylic_suspends_during_size_move_and_tracks_live_toggles() {
+        let mut a = AcrylicState::default();
+        assert_eq!(a.begin_gesture(), None);
+        assert_eq!(a.end_gesture(), None);
+
+        assert_eq!(a.set(true, false), Some(4));
+        assert_eq!(a.begin_gesture(), Some(0));
+        assert_eq!(a.begin_gesture(), None, "repeated enter is a no-op");
+        assert_eq!(a.end_gesture(), Some(4));
+        assert_eq!(a.end_gesture(), None);
+
+        // Disabling acrylic mid-drag must not re-enable it when the drag ends.
+        assert_eq!(a.begin_gesture(), Some(0));
+        assert_eq!(a.set(false, true), None, "already disabled while suspended");
+        assert_eq!(a.end_gesture(), None);
+
+        // Enabling acrylic mid-drag defers applying state 4 until the drag ends.
+        assert_eq!(a.set(true, true), None);
+        assert_eq!(a.end_gesture(), Some(4));
+
+        // Window recreation clears temporary suspension and re-applies state 4.
+        assert_eq!(a.begin_gesture(), Some(0));
+        a.reset_gesture();
+        assert_eq!(a.end_gesture(), None);
+        assert_eq!(a.set(true, false), Some(4));
+        assert_eq!(a.set(false, false), Some(0));
+    }
+
+    #[test]
+    fn in_size_move_clears_at_exit_message_while_placement_waits_for_save() {
+        let mut p = UserPlacement::default();
+        assert!(!p.in_size_move());
+        p.begin();
+        assert!(p.in_size_move());
+        let gen = p.end_message();
+        assert!(!p.in_size_move());
+        assert!(!p.position_notice_due(), "still waiting for deferred save_home");
+        assert_eq!(p.finish(gen), Some(false));
+        assert!(!p.in_size_move());
+    }
 
     #[test]
     fn only_a_real_move_can_collapse_the_calendar() {

@@ -57,7 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
     countdownGroups: [],
     restDays: [0, 6],
   },
-  tasks: { showCompleted: true, completedLast: true, autoPostpone: false, defaultColor: '' },
+  tasks: { showCompleted: true, completedLast: true, autoPostpone: false, defaultColor: '', autoRotateColor: false },
   gantt: {
     scale: 'day',
     tableWidth: 220,

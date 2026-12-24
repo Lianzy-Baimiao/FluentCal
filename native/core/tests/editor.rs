@@ -58,7 +58,19 @@ fn new_task_defaults_and_save() {
     assert!(fx.close);
     apply(&mut doc, &fx.edit);
     let saved = doc.tasks.values().next().unwrap();
-    assert_eq!(saved.title, "写周报");
+    assert_eq!((saved.title.as_str(), saved.color.as_deref()), ("写周报", Some("blue")));
+
+    // When auto_rotate_color is enabled, new editor drafts pick the next palette color.
+    doc.settings.tasks.auto_rotate_color = true;
+    let e2 = open(&doc, Payload::new_on(None));
+    assert_eq!(e2.draft.as_ref().unwrap().color.as_deref(), Some("orange"));
+    // Saving a second draft advances the next draft to the following color.
+    let mut e2 = e2;
+    e2.edit("title", "日程2");
+    let fx2 = e2.save(&doc, 3000);
+    apply(&mut doc, &fx2.edit);
+    let e3 = open(&doc, Payload::new_on(None));
+    assert_eq!(e3.draft.as_ref().unwrap().color.as_deref(), Some("green"));
 }
 
 #[test]

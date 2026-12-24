@@ -482,3 +482,45 @@ fn todo_column_is_ordered_by_hand() {
     apply(&mut doc, &e);
     assert!(column(&doc).0.starts_with("s p r q "));
 }
+
+#[test]
+fn auto_rotate_color_cycles_on_new_tasks_without_overwriting_copies_or_explicit_colors() {
+    let mut doc = doc_with(vec![], vec![]);
+    doc.settings.tasks.default_color = "gray".into();
+    doc.settings.tasks.auto_rotate_color = true;
+
+    // Cycles through the full ROTATE_COLORS palette and wraps around.
+    let mut seen = Vec::new();
+    for i in 0..=ROTATE_COLORS.len() {
+        let (e, t) = add_task(&doc, mk("", "2026-12-24"), None, 1000 + i as i64);
+        apply(&mut doc, &e);
+        seen.push(t.color.clone().unwrap());
+    }
+    assert_eq!(&seen[..ROTATE_COLORS.len()], &ROTATE_COLORS);
+    assert_eq!(seen[ROTATE_COLORS.len()], ROTATE_COLORS[0]);
+
+    // Explicit color is preserved and does not get overridden by rotation.
+    let (e, custom) = add_task(&doc, Task { color: Some("#123456".into()), ..mk("", "2026-12-24") }, None, 2000);
+    apply(&mut doc, &e);
+    assert_eq!(custom.color.as_deref(), Some("#123456"));
+
+    // Next task still rotates from the last palette color (ROTATE_COLORS[0] -> ROTATE_COLORS[1]).
+    let (e, after_custom) = add_task(&doc, mk("", "2026-12-24"), None, 2001);
+    apply(&mut doc, &e);
+    assert_eq!(after_custom.color.as_deref(), Some(ROTATE_COLORS[1]));
+
+    // Duplicate and move_occurrence preserve the original task's color (including None).
+    let plain = Task { color: None, repeat: Some(RepeatRule { freq: Some(Freq::Weekly), ..Default::default() }), ..mk("series", "2026-12-01") };
+    doc.tasks.insert(plain.id.clone(), plain.clone());
+    let (_, dup) = duplicate_task(&doc, &plain, 3000);
+    assert_eq!(dup.color, None);
+    let occ = occurrence_on(&doc.tasks["series"], "2026-12-08").unwrap();
+    let e = move_occurrence(&doc, &occ, "2026-12-09", 3001);
+    let detached: Task = serde_json::from_value(e.items[1].2.clone().unwrap()).unwrap();
+    assert_eq!(detached.color, None);
+
+    // Turning auto_rotate_color off falls back to default_color.
+    doc.settings.tasks.auto_rotate_color = false;
+    let (_, fallback) = add_task(&doc, mk("", "2026-12-24"), None, 4000);
+    assert_eq!(fallback.color.as_deref(), Some("gray"));
+}

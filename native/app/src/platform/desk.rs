@@ -6,7 +6,7 @@
 //! calendar survives "Show desktop", and a subclass keeps it just above the desktop on z-order
 //! changes so clicking it never lifts it above other apps.
 
-use super::placement::UserPlacement;
+use super::placement::{AcrylicState, UserPlacement};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};
 use std::sync::OnceLock;
@@ -68,7 +68,10 @@ pub enum DeskEvent {
 }
 
 static MODE: AtomicU8 = AtomicU8::new(0);
-thread_local! { static PLACEMENT: RefCell<UserPlacement> = RefCell::default(); }
+thread_local! {
+    static PLACEMENT: RefCell<UserPlacement> = RefCell::default();
+    static ACRYLIC: RefCell<AcrylicState> = RefCell::default();
+}
 
 pub(crate) fn display_layout_due() -> bool {
     PLACEMENT.with_borrow_mut(UserPlacement::display_due)
@@ -77,8 +80,14 @@ pub(crate) fn display_layout_due() -> bool {
 pub(crate) fn finish_user_placement(generation: u64) -> Option<bool> {
     PLACEMENT.with_borrow_mut(|placement| placement.finish(generation))
 }
+
+/// True while Windows is inside the desk window's native move/resize modal loop
+/// (`WM_ENTERSIZEMOVE` .. `WM_EXITSIZEMOVE`).
+pub(crate) fn in_size_move() -> bool {
+    PLACEMENT.with_borrow(UserPlacement::in_size_move)
+}
+
 static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
-static ACRYLIC: AtomicBool = AtomicBool::new(false);
 /// Temporarily raised by the hotkey/tray; dropped back to the desktop layer on deactivation.
 static SUMMONED: AtomicBool = AtomicBool::new(false);
 /// An edge tab raised the calendar without requesting keyboard focus.
@@ -137,6 +146,7 @@ pub fn watch_presses(on: bool) {
 /// Subclasses the desk window. Call once per window, on the main thread.
 pub fn install(hwnd: HWND) {
     PLACEMENT.with_borrow_mut(UserPlacement::reset);
+    ACRYLIC.with_borrow_mut(AcrylicState::reset_gesture);
     DESK.store(hwnd.0 as isize, Ordering::Relaxed);
     unsafe {
         MSG_TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
@@ -148,6 +158,7 @@ pub fn install(hwnd: HWND) {
 pub fn uninstall() {
     PREVIEW.store(false, Ordering::Relaxed);
     PLACEMENT.with_borrow_mut(UserPlacement::reset);
+    ACRYLIC.with_borrow_mut(AcrylicState::reset_gesture);
     DESK.store(0, Ordering::Relaxed);
 }
 
@@ -387,6 +398,7 @@ unsafe extern "system" fn subclass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_NCDESTROY => {
             if DESK.compare_exchange(hwnd.0 as isize, DESTROYED, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
                 PLACEMENT.with_borrow_mut(UserPlacement::reset);
+                ACRYLIC.with_borrow_mut(AcrylicState::reset_gesture);
             }
         }
         WM_WINDOWPOSCHANGING => {
@@ -449,13 +461,20 @@ unsafe extern "system" fn subclass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             }
         }
         // Track a user drag or resize through the deferred save of its final rectangle.
+        // Suspend legacy acrylic blur for the duration of the modal loop to avoid Win10/11 DWM drag stutter.
         WM_ENTERSIZEMOVE if desk_hwnd() == Some(hwnd) => {
             let origin = super::screens::window_rect(hwnd);
             PLACEMENT.with_borrow_mut(|p| p.start_at(origin));
+            if let Some(state) = ACRYLIC.with_borrow_mut(AcrylicState::begin_gesture) {
+                set_accent(hwnd, state);
+            }
         }
         WM_MOVING if desk_hwnd() == Some(hwnd) => PLACEMENT.with_borrow_mut(UserPlacement::moving),
         WM_EXITSIZEMOVE if desk_hwnd() == Some(hwnd) => {
             let generation = PLACEMENT.with_borrow_mut(UserPlacement::end_message);
+            if let Some(state) = ACRYLIC.with_borrow_mut(AcrylicState::end_gesture) {
+                set_accent(hwnd, state);
+            }
             emit(DeskEvent::MovedByUser(generation, PLACEMENT.with_borrow(UserPlacement::move_origin)));
         }
         m if m != 0 && m == MSG_TASKBAR_CREATED.load(Ordering::Relaxed) => reattach_later(),
@@ -546,13 +565,14 @@ pub fn set_click_through(enable: bool) {
 
 /// Acrylic blur behind the desk window. Uses the accent policy API rather than the DWM
 /// system backdrop because the latter turns opaque whenever the window is inactive, and a
-/// desktop calendar is inactive almost all the time.
+/// desktop calendar is inactive almost all the time. Temporarily suspended during a native
+/// move/resize modal loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE) to avoid DWM drag stutter.
 pub fn set_acrylic(enable: bool) {
     let Some(hwnd) = desk_hwnd() else { return };
-    let was = ACRYLIC.swap(enable, Ordering::Relaxed);
+    let accent = ACRYLIC.with_borrow_mut(|a| a.set(enable, in_size_move()));
     unsafe {
-        if enable || was {
-            set_accent(hwnd, if enable { 4 } else { 0 });
+        if let Some(state) = accent {
+            set_accent(hwnd, state);
         }
         let corner = if enable { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, std::mem::size_of_val(&corner) as u32);

@@ -138,14 +138,46 @@ fn next_order(doc: &Doc) -> f64 {
     doc.tasks.values().map(|t| t.order).fold(0.0, f64::max) + 1.0
 }
 
-/// New task with defaults (default colour and reminders from the settings when `p` has none);
-/// gets a new id, `order` (or the next free one) and timestamps.
-pub fn make_task(doc: &Doc, mut p: Task, order: Option<f64>, now_ms: i64) -> Task {
+/// Chromatic palette order for auto-rotating new task colours: adjacent entries alternate
+/// cool and warm hues so consecutive tasks stay visually distinct (neutral gray is left for
+/// manual use).
+pub const ROTATE_COLORS: [&str; 9] = [
+    "blue", "orange", "green", "purple", "red", "teal", "yellow", "indigo", "pink",
+];
+
+/// Next colour in `ROTATE_COLORS` after the most recently created task whose colour belongs to
+/// `ROTATE_COLORS` (checking `doc.tasks` plus any `extra` tasks already built in the same batch).
+pub fn next_rotated_color(doc: &Doc, extra: &[Task]) -> &'static str {
+    let latest = doc
+        .tasks
+        .values()
+        .chain(extra.iter())
+        .filter_map(|t| {
+            let key = t.color.as_deref()?;
+            let idx = ROTATE_COLORS.iter().position(|c| *c == key)?;
+            Some((t.created_at, t.order, t.id.as_str(), idx))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)).then_with(|| a.2.cmp(b.2)));
+    match latest {
+        Some((_, _, _, idx)) => ROTATE_COLORS[(idx + 1) % ROTATE_COLORS.len()],
+        None => ROTATE_COLORS[0],
+    }
+}
+
+/// New task with defaults (auto-rotated or default colour and reminders from the settings when
+/// `p` has none); gets a new id, `order` (or the next free one) and timestamps. `extra` holds
+/// tasks already built in the same uncommitted batch (e.g. MCP `add_tasks`) so colour rotation
+/// advances across them too.
+pub fn make_task_in_batch(doc: &Doc, extra: &[Task], mut p: Task, order: Option<f64>, now_ms: i64) -> Task {
     if p.end.is_empty() {
         p.end = p.start.clone();
     }
-    if p.color.is_none() && !doc.settings.tasks.default_color.is_empty() {
-        p.color = Some(doc.settings.tasks.default_color.clone());
+    if p.color.is_none() {
+        if doc.settings.tasks.auto_rotate_color {
+            p.color = Some(next_rotated_color(doc, extra).to_owned());
+        } else if !doc.settings.tasks.default_color.is_empty() {
+            p.color = Some(doc.settings.tasks.default_color.clone());
+        }
     }
     if p.reminders.is_none() && !doc.settings.reminders.default_offsets.is_empty() {
         p.reminders = Some(doc.settings.reminders.default_offsets.clone());
@@ -157,6 +189,12 @@ pub fn make_task(doc: &Doc, mut p: Task, order: Option<f64>, now_ms: i64) -> Tas
     // made done (the editor's 已完成 box, an assistant): done today
     stamp_done(None, &mut p, &day_of(now_ms));
     p
+}
+
+/// New task with defaults (auto-rotated or default colour and reminders from the settings when
+/// `p` has none); gets a new id, `order` (or the next free one) and timestamps.
+pub fn make_task(doc: &Doc, p: Task, order: Option<f64>, now_ms: i64) -> Task {
+    make_task_in_batch(doc, &[], p, order, now_ms)
 }
 
 /// The local day of a time.
@@ -358,6 +396,7 @@ pub fn move_occurrence(doc: &Doc, occ: &Occurrence, start: &str, now_ms: i64) ->
     copy.done = occ.done;
     copy.progress = if occ.done { 100.0 } else { 0.0 };
     let mut copy = make_task(doc, copy, Some(t.order), now_ms);
+    copy.color = t.color.clone();
     // done on the day the occurrence was (not known: not made up)
     copy.done_on = done_day(t, &occ.date).map(str::to_owned);
     let mut series = t.clone();
@@ -401,6 +440,7 @@ pub fn duplicate_task(doc: &Doc, t: &Task, now_ms: i64) -> (Edit, Task) {
     p.title = trf("{0}（副本）", &[format!("{}", t.title)]);
     p.sample = None;
     let mut copy = make_task(doc, p, None, now_ms);
+    copy.color = t.color.clone();
     // a copy of a done task was done when the task was (not known: not made up)
     copy.done_on = t.done_on.clone().filter(|_| copy.done);
     (Edit::task(&copy), copy)

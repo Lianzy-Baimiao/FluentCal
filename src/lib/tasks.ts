@@ -15,16 +15,38 @@ function nextOrder(): number {
   return max + 1;
 }
 
+const ROTATE_COLORS = ['blue', 'orange', 'green', 'purple', 'red', 'teal', 'yellow', 'indigo', 'pink'] as const;
+
+function nextRotatedColor(): string {
+  let best: { createdAt: number; order: number; id: string; idx: number } | undefined;
+  for (const t of Object.values(doc.tasks)) {
+    if (!t.color) continue;
+    const idx = ROTATE_COLORS.indexOf(t.color as (typeof ROTATE_COLORS)[number]);
+    if (idx < 0) continue;
+    if (
+      !best ||
+      t.createdAt > best.createdAt ||
+      (t.createdAt === best.createdAt && (t.order > best.order || (t.order === best.order && t.id > best.id)))
+    ) {
+      best = { createdAt: t.createdAt, order: t.order, id: t.id, idx };
+    }
+  }
+  return best ? ROTATE_COLORS[(best.idx + 1) % ROTATE_COLORS.length] : ROTATE_COLORS[0];
+}
+
 /** New task with defaults; `p` overrides everything except id/order/timestamps. */
 export function makeTask(p: Partial<Task> & { title: string; start: ISODate }): Task {
   const now = Date.now();
   const offsets = doc.settings.reminders.defaultOffsets;
+  const color = doc.settings.tasks.autoRotateColor
+    ? nextRotatedColor()
+    : doc.settings.tasks.defaultColor || undefined;
   // made done (the editor's 已完成 box): done today
   return stampDone(undefined, {
     end: p.start,
     progress: 0,
     done: false,
-    color: doc.settings.tasks.defaultColor || undefined,
+    color,
     reminders: offsets.length ? [...offsets] : undefined,
     ...p,
     id: uid(),
@@ -103,6 +125,7 @@ export function moveOccurrence(occ: Occurrence, start: ISODate): Promise<void> {
     done: occ.done,
     progress: occ.done ? 100 : 0,
   });
+  copy.color = t.color;
   // done on the day the occurrence was (not known: not made up)
   const day = doneDay(t, occ.date);
   if (day) copy.doneOn = day;
@@ -121,6 +144,7 @@ export function deleteOccurrence(t: Task, date: ISODate, mode: DeleteMode): Prom
 
 export function duplicateTask(t: Task): Promise<Task> {
   const copy = makeTask({ ...t, title: `${t.title}（副本）`, order: undefined, sample: undefined });
+  copy.color = t.color;
   // a copy of a done task was done when the task was (not known: not made up)
   if (copy.done && t.doneOn) copy.doneOn = t.doneOn;
   else delete copy.doneOn;

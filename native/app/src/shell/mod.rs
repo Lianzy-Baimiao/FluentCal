@@ -52,8 +52,9 @@ pub fn apply_settings(app: &mut App, old: &Settings) {
     if old.mcp != new.mcp {
         app.mcp_apply();
     }
-    // Changing where the calendar or its restore button goes does not affect its appearance.
+    // Changing window behaviour or placement does not affect the calendar's appearance.
     let look = |d: &fluentcal_core::settings::Desk| fluentcal_core::settings::Desk {
+        pin_mode: String::new(), locked: false, click_through: false, no_activate: false,
         bounds: None, stow_enabled: false, stow_mode: String::new(), stow_auto_hide: false,
         stow_layer: String::new(), stow_on_edge: false, ..d.clone()
     };

@@ -320,6 +320,7 @@ pub fn push(w: &SettingsWindow, doc: &Doc, info: &Info, local: &Local) {
         completed_last: st.tasks.completed_last,
         auto_postpone: st.tasks.auto_postpone,
         default_color: s(&st.tasks.default_color),
+        auto_rotate_color: st.tasks.auto_rotate_color,
     });
     let gt = &st.gantt;
     g.set_gantt(SGantt { scale: s(&gt.scale), show_table: gt.show_table, show_deps: gt.show_deps, hide_done: gt.hide_done, hide_single_day: gt.hide_single_day });

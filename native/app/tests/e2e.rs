@@ -3262,3 +3262,158 @@ fn floating_todo_column_closes_on_a_press_outside() {
     set(json!({ "calendar": { "sidebarMode": "float", "view": "list" } }));
     assert!(!with(|a| a.desk_side_pressed(None)).unwrap() && with(|a| a.doc.settings.calendar.sidebar).unwrap());
 }
+
+#[test]
+fn size_move_gesture_defers_smart_wrap_and_finishes_on_exit() {
+    use fluentcal_core::date::{start_of_week, today};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    let monday = start_of_week(&today(), 1);
+    let title = "和客户确认周四会议安排";
+    let tasks = [
+        json!({"title": title, "start": monday}),
+        json!({"title": "纪要", "start": monday}),
+    ];
+    let desk = start("resize-gesture", Some(doc_with(&tasks, json!({
+        "desk": {"locked": false},
+        "calendar": {"view": "weeks", "weeksRows": 4, "weeksPast": 0, "fitRows": false, "titleWrapMode": "smart"},
+        "tasks": {"autoPostpone": false}
+    }))));
+    let chip = || desk.w.get_weeks().iter().find_map(|w| w.chips.iter().find(|c| c.title == title)).unwrap();
+    assert!(chip().wrapped, "narrow initial window wraps the long title");
+
+    // Route the real Slint capacity-changed callback through a controllable gesture flag & clock.
+    let in_gesture = Rc::new(Cell::new(true));
+    let base = Instant::now();
+    let clock = Rc::new(Cell::new(base));
+    let g = in_gesture.clone();
+    let c = clock.clone();
+    desk.w.on_capacity_changed(move |_| {
+        let active = g.get();
+        let now = c.get();
+        fluentcal_app::app::run(move |app| app.desk_sync_capacity_with(active, now));
+    });
+
+    // Equal-height rows: horizontal resize during a gesture defers full month/week recomputation.
+    desk.w.window().set_size(slint::LogicalSize::new(1400.0, 640.0));
+    settle();
+    assert!(with(|a| a.desk.deferred_capacity).unwrap());
+    assert!(chip().wrapped, "smart wrap must stay deferred while the resize gesture is active");
+
+    // Ending the gesture reconciles the final width once.
+    in_gesture.set(false);
+    with(|a| a.desk_finish_resize_sync()).unwrap();
+    settle();
+    assert!(!with(|a| a.desk.deferred_capacity).unwrap());
+    assert!(!chip().wrapped, "final layout must unwrap once the gesture ends");
+
+    // Fitted rows: horizontal-only resize skips rebuild; vertical resize is throttled and skips smart probes until exit.
+    with(|a| a.patch_settings(json!({"calendar": {"fitRows": true}}))).unwrap();
+    settle();
+    in_gesture.set(true);
+    let initial_last_h = desk.w.get_weeks().iter().last().unwrap().row_h;
+    desk.w.window().set_size(slint::LogicalSize::new(880.0, 640.0));
+    settle();
+    assert!(with(|a| a.desk.deferred_capacity).unwrap());
+    assert!(!chip().wrapped, "horizontal resize in fitRows skips smart wrap probes mid-gesture");
+    assert!((desk.w.get_weeks().iter().last().unwrap().row_h - initial_last_h).abs() < 0.01);
+
+    clock.set(base + Duration::from_millis(60));
+    desk.w.window().set_size(slint::LogicalSize::new(880.0, 780.0));
+    settle();
+    let mid_h = desk.w.get_weeks().iter().last().unwrap().row_h;
+    assert!(mid_h > initial_last_h, "vertical fitRows update runs when throttle allows");
+    assert!(!chip().wrapped, "throttled fitRows pass skips expensive smart wrap probes");
+
+    // Within the 50 ms throttle window, another vertical step is skipped.
+    clock.set(base + Duration::from_millis(75));
+    desk.w.window().set_size(slint::LogicalSize::new(880.0, 840.0));
+    settle();
+    assert!((desk.w.get_weeks().iter().last().unwrap().row_h - mid_h).abs() < 0.01);
+
+    // Exiting the gesture performs the final full layout with smart wrap restored.
+    in_gesture.set(false);
+    with(|a| a.desk_finish_resize_sync()).unwrap();
+    settle();
+    assert!(chip().wrapped, "smart wrap catches up on gesture exit");
+    let last = desk.w.get_weeks().iter().last().unwrap();
+    assert!((last.row_y + last.row_h - desk.w.get_rows_room()).abs() < 0.01, "fitRows fills final height");
+}
+
+#[test]
+fn unlocked_dashed_outline_renders_four_tiled_edges_in_software() {
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
+    use slint::platform::{Platform, WindowAdapter};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct MemoryScreen(Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>);
+    impl Platform for MemoryScreen {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            let adapter = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+            *self.0.borrow_mut() = Some(adapter.clone());
+            Ok(adapter)
+        }
+    }
+
+    let doc = doc_with(&[], json!({
+        "desk": {"locked": false, "acrylic": false, "shadow": false, "bgOpacity": 0, "cellOpacity": 0},
+        "theme": {"mode": "light", "accent": "#FF0000", "reduceMotion": true}
+    }));
+    let slot = Rc::new(RefCell::new(None));
+    let session = start_on("dashed-outline", Some(doc), Box::new(MemoryScreen(slot.clone())));
+    let screen = slot.borrow().as_ref().unwrap().clone();
+    let (w, h) = (400usize, 300usize);
+    session.w.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+    settle();
+    let mut pixels = vec![PremultipliedRgbaColor::default(); w * h];
+    screen.request_redraw();
+    assert!(screen.draw_if_needed(|r| { r.render(&mut pixels, w); }));
+
+    // With shadow=false and acrylic=false, card pad is 2px, so DashedOutline sits at [2..w-2, 2..h-2].
+    let is_red = |x: usize, y: usize| {
+        let p = pixels[y * w + x];
+        p.alpha > 200 && p.red > 180 && p.green < 60 && p.blue < 60
+    };
+    let check_edge = |name: &str, pts: Vec<(usize, usize)>| {
+        let on = pts.iter().filter(|&&(x, y)| is_red(x, y)).count();
+        let off = pts.len() - on;
+        assert!(on > pts.len() / 3 && off > pts.len() / 5, "{name} edge must show alternating dashes and gaps (on={on}, off={off}, total={})", pts.len());
+    };
+    check_edge("top-0", (20..w - 20).map(|x| (x, 2)).collect());
+    check_edge("top-1", (20..w - 20).map(|x| (x, 3)).collect());
+    check_edge("bottom-0", (20..w - 20).map(|x| (x, h - 4)).collect());
+    check_edge("bottom-1", (20..w - 20).map(|x| (x, h - 3)).collect());
+    check_edge("left-0", (20..h - 20).map(|y| (2, y)).collect());
+    check_edge("left-1", (20..h - 20).map(|y| (3, y)).collect());
+    check_edge("right-0", (20..h - 20).map(|y| (w - 4, y)).collect());
+    check_edge("right-1", (20..h - 20).map(|y| (w - 3, y)).collect());
+}
+
+#[test]
+fn auto_rotate_color_cycles_across_quick_add_and_sidebar_entries() {
+    let today = fluentcal_core::date::today();
+    let t = start(
+        "auto-rotate-color",
+        Some(doc_with(
+            &[],
+            json!({
+                "calendar": { "sidebar": true },
+                "tasks": { "autoRotateColor": true, "defaultColor": "gray" }
+            }),
+        )),
+    );
+    with(|a| {
+        a.desk.ui.quick_add = Some(today.clone());
+        a.desk_quick_add_submit("日程一");
+        a.desk_quick_add_submit("日程二");
+        a.desk_side_add("someday", "待办三");
+    })
+    .unwrap();
+    settle();
+    assert_eq!(t.task("日程一")["color"], json!("blue"));
+    assert_eq!(t.task("日程二")["color"], json!("orange"));
+    assert_eq!(t.task("待办三")["color"], json!("green"));
+}

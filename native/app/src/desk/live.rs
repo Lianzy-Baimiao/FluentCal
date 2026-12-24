@@ -40,6 +40,10 @@ pub struct DeskLive {
     pub flash_stop_timer: slint::Timer,
     /// Scale factor the theme images (shadows) were rendered for.
     pub scale: f32,
+    /// Week-row layout was deferred or simplified during a live resize gesture.
+    pub deferred_capacity: bool,
+    /// Last throttled fit-rows update inside a live resize gesture.
+    pub resize_sync_at: Option<std::time::Instant>,
     pub gantt: super::gantt::GanttUi,
     pub popups: super::popups::Popups,
 }
@@ -47,7 +51,7 @@ pub struct DeskLive {
 impl DeskLive {
     pub fn new(window: DeskWindow, ui: DeskUi) -> DeskLive {
         super::install_note_tooltips(&window);
-        DeskLive { window, ui, room: None, drag: None, side_drag: None, toast_timer: Default::default(), flash_timer: Default::default(), flash_stop_timer: Default::default(), scale: 0.0, gantt: Default::default(), popups: Default::default() }
+        DeskLive { window, ui, room: None, drag: None, side_drag: None, toast_timer: Default::default(), flash_timer: Default::default(), flash_stop_timer: Default::default(), scale: 0.0, deferred_capacity: false, resize_sync_at: None, gantt: Default::default(), popups: Default::default() }
     }
 }
 
@@ -106,8 +110,53 @@ impl App {
     /// The room the layout gives the rows changed (lanes, or the grid for rows that follow
     /// their tasks): lay the chips out again.
     pub fn desk_sync_capacity(&mut self) {
-        let desk = &mut self.desk;
-        super::sync_grid_capacity(&desk.window, &self.doc, &desk.ui, &self.day, &mut desk.room, &self.tokens);
+        self.desk_sync_capacity_with(crate::platform::desk::in_size_move(), std::time::Instant::now());
+    }
+
+    pub fn desk_sync_capacity_with(&mut self, in_size_move: bool, now: std::time::Instant) {
+        let calendar = &self.doc.settings.calendar;
+        if matches!(calendar.view.as_str(), "list" | "gantt") || !in_size_move {
+            self.desk.deferred_capacity = false;
+            self.desk.resize_sync_at = None;
+            let desk = &mut self.desk;
+            super::sync_grid_capacity(&desk.window, &self.doc, &desk.ui, &self.day, &mut desk.room, &self.tokens);
+            return;
+        }
+        // Inside Windows' native resize modal loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE), Slint
+        // already stretches equal-height rows and columns smoothly. Deferring week-row rebuilds
+        // and smart title-wrap probes avoids running full month layout + text measurement per px.
+        self.desk.deferred_capacity = true;
+        if !calendar.fit_rows {
+            return;
+        }
+        let next = super::room_of(&self.desk.window, true, false);
+        let vertical_changed = match (self.desk.room, next) {
+            (Some(prev), Some(cur)) => {
+                prev.grid_h != cur.grid_h || prev.top != cur.top || prev.lane != cur.lane || prev.gap != cur.gap
+            }
+            _ => true,
+        };
+        if !vertical_changed {
+            return;
+        }
+        const FIT_THROTTLE: std::time::Duration = std::time::Duration::from_millis(50);
+        if self.desk.resize_sync_at.is_some_and(|t| now.duration_since(t) < FIT_THROTTLE) {
+            return;
+        }
+        self.desk.resize_sync_at = Some(now);
+        self.desk.room = next;
+        let desk = &self.desk;
+        super::push_week_rows_fast(&desk.window, &self.doc, &desk.ui, &self.day, next, &self.tokens);
+    }
+
+    /// Completes any week-row layout deferred during a native resize gesture.
+    pub fn desk_finish_resize_sync(&mut self) {
+        if !std::mem::take(&mut self.desk.deferred_capacity) {
+            return;
+        }
+        self.desk.resize_sync_at = None;
+        self.desk.room = None;
+        self.desk_sync_capacity();
     }
 
     /// Theme global of the desk window (and its chip colours, which come from the theme).

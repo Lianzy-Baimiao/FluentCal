@@ -206,6 +206,12 @@ export component CalendarPage inherits VerticalLayout {
             Toggle { checked: SetState.calendar.auto-postpone; toggled(v) => { SetState.set-bool("tasks.autoPostpone", v); } }
         }
         SettingsCard {
+            icon: Glyph.repeat;
+            title: @tr("新建任务自动轮替颜色");
+            description: @tr("开启后，每新建一条任务自动按预设色板依次切换颜色，不再使用固定默认颜色");
+            Toggle { checked: SetState.calendar.auto-rotate-color; toggled(v) => { SetState.set-bool("tasks.autoRotateColor", v); } }
+        }
+        if !SetState.calendar.auto-rotate-color: SettingsCard {
             icon: Glyph.color;
             title: @tr("新任务默认颜色");
             ColorSwatches { colors: SetState.task-swatches; value: SetState.calendar.default-color; allow-none: true; custom: true; custom-value: Fluent.custom-value(self.value, self.colors); custom-color: Fluent.hex-color(self.custom-value); custom-fg: Fluent.text-on(self.custom-value, Theme.c.solid-base); size: 22px; picked(v) => { SetState.set-str("tasks.defaultColor", v); } }

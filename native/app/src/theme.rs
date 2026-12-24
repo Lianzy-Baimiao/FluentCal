@@ -2,7 +2,35 @@
 
 use crate::{DeskVars, Palette, ShadowImage, Theme};
 use fluentcal_core::theme::{DeskStyle, Rgba, Tokens};
-use slint::{Color, ComponentHandle, Global};
+use slint::{Color, ComponentHandle, Global, Image, Rgba8Pixel, SharedPixelBuffer};
+use std::sync::OnceLock;
+
+/// A 10×2 / 2×10 px dashed-line tile (6 px solid white + 4 px transparent) for adjust-mode
+/// DashedOutline. Tiled by Slint's Image instead of hundreds of dynamic Rectangle repeaters.
+fn dash_tile(horizontal: bool) -> Image {
+    let make = |w: u32, h: u32| {
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+        let slice = buf.make_mut_slice();
+        for y in 0..h {
+            for x in 0..w {
+                let on = if horizontal { x < 6 } else { y < 6 };
+                slice[(y * w + x) as usize] = if on {
+                    Rgba8Pixel { r: 255, g: 255, b: 255, a: 255 }
+                } else {
+                    Rgba8Pixel { r: 0, g: 0, b: 0, a: 0 }
+                };
+            }
+        }
+        buf
+    };
+    if horizontal {
+        static H: OnceLock<SharedPixelBuffer<Rgba8Pixel>> = OnceLock::new();
+        Image::from_rgba8(H.get_or_init(|| make(10, 2)).clone())
+    } else {
+        static V: OnceLock<SharedPixelBuffer<Rgba8Pixel>> = OnceLock::new();
+        Image::from_rgba8(V.get_or_init(|| make(2, 10)).clone())
+    }
+}
 
 /// Straight-alpha RGBA to a Slint colour.
 pub fn color(c: Rgba) -> Color {
@@ -103,4 +131,6 @@ where
     g.set_shadow_flyout(sh(&look.tokens.shadow_flyout, 8.0));
     g.set_shadow_tooltip(sh(&look.tokens.shadow_tooltip, 4.0));
     g.set_shadow_dialog(sh(&look.tokens.shadow_dialog, 8.0));
+    g.set_dash_h(dash_tile(true));
+    g.set_dash_v(dash_tile(false));
 }

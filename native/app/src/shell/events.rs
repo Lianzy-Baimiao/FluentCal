@@ -74,6 +74,7 @@ pub fn on_desk_event(app: &mut App, e: DeskEvent) {
                 if !collapsed { super::save_home(app); }
                 if restore_pending { restore_display(app); }
                 check_position(app);
+                app.desk_finish_resize_sync();
             }
         }
         DeskEvent::Moved => check_position(app),

@@ -880,20 +880,47 @@ component CountdownBar inherits Rectangle {
     }
 }
 
-// Adjust mode outline: CSS `outline: 2px dashed` as Chromium draws it (measured in 0.2):
-// dashes 3× the width, gaps about 2×, spread so each side starts and ends with a dash.
+// Adjust mode outline: 2px dashed border (6px dash, 4px gap) drawn with 4 tiled images
+// instead of hundreds of dynamic Rectangle repeaters that churn the item tree during resize.
 component DashedOutline {
     in property <brush> color;
     property <length> t: 2px;
-    property <length> d: 3 * t;
-    property <int> nx: max(2, round((root.width + 2 * t) / (d + 2 * t)));
-    property <int> ny: max(2, round((root.height + 2 * t) / (d + 2 * t)));
-    property <length> gx: (root.width - nx * d) / (nx - 1);
-    property <length> gy: (root.height - ny * d) / (ny - 1);
-    for i in nx: Rectangle { x: i * (d + gx); y: 0; width: d; height: t; background: root.color; }
-    for i in nx: Rectangle { x: i * (d + gx); y: root.height - t; width: d; height: t; background: root.color; }
-    for i in ny: Rectangle { x: 0; y: i * (d + gy); width: t; height: d; background: root.color; }
-    for i in ny: Rectangle { x: root.width - t; y: i * (d + gy); width: t; height: d; background: root.color; }
+    Image {
+        x: 0; y: 0; width: root.width; height: t;
+        source: Theme.dash-h;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        image-rendering: pixelated;
+        colorize: root.color;
+        accessible-role: none;
+    }
+    Image {
+        x: 0; y: root.height - t; width: root.width; height: t;
+        source: Theme.dash-h;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        image-rendering: pixelated;
+        colorize: root.color;
+        accessible-role: none;
+    }
+    Image {
+        x: 0; y: 0; width: t; height: root.height;
+        source: Theme.dash-v;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        image-rendering: pixelated;
+        colorize: root.color;
+        accessible-role: none;
+    }
+    Image {
+        x: root.width - t; y: 0; width: t; height: root.height;
+        source: Theme.dash-v;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        image-rendering: pixelated;
+        colorize: root.color;
+        accessible-role: none;
+    }
 }
 
 // Resize grip of the adjust mode (the .grip elements of 0.2): `edge` is the winit

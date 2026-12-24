@@ -403,6 +403,28 @@ fn adds_tasks_by_the_editors_rules() {
     let t = stored(&h, &add(&*h, json!({ "title": "不要默认", "start": "2026-11-21", "color": "", "reminders": [] })));
     assert!(t.get("color").is_none() && t.get("reminders").is_none(), "{t}");
 
+    // auto-rotate cycles across tasks created in a single batch and respects explicit / cleared colors
+    h.store.patch_settings(&json!({ "tasks": { "autoRotateColor": true } }));
+    let batch = call(&*h, "add_tasks", json!({ "tasks": [
+        { "title": "轮替1", "start": "2026-11-22" },
+        { "title": "轮替2", "start": "2026-11-22" },
+        { "title": "显式无色", "start": "2026-11-22", "color": "" },
+        { "title": "显式红", "start": "2026-11-22", "color": "red" },
+        { "title": "轮替3", "start": "2026-11-22" },
+    ] })).unwrap();
+    let colors: Vec<Option<String>> = batch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| stored(&h, row["id"].as_str().unwrap()).get("color").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    // previous task "默认" was green, so rotation advances after green -> purple, red; explicit "" -> None; explicit "red" -> red; then after red -> teal
+    assert_eq!(
+        colors,
+        vec![Some("purple".into()), Some("red".into()), None, Some("red".into()), Some("teal".into())]
+    );
+    h.store.patch_settings(&json!({ "tasks": { "autoRotateColor": false } }));
+
     // what is wrong is said, and nothing is added
     let before = count(&h);
     for (task, why) in [

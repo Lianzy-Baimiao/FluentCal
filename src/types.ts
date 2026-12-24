@@ -184,6 +184,7 @@ export interface Settings {
     completedLast: boolean;
     autoPostpone: boolean;
     defaultColor: string;
+    autoRotateColor: boolean;
   };
   gantt: {
     scale: GanttScale;

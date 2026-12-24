@@ -143,6 +143,7 @@ section!(Tasks {
     completed_last: bool = true,
     auto_postpone: bool = false,
     default_color: String = String::new(),
+    auto_rotate_color: bool = false,
 });
 
 section!(Gantt {

@@ -16,6 +16,7 @@ const holidayCountdown = useSetting<boolean>('calendar.holidayCountdown');
 const showCompleted = useSetting<boolean>('tasks.showCompleted');
 const completedLast = useSetting<boolean>('tasks.completedLast');
 const autoPostpone = useSetting<boolean>('tasks.autoPostpone');
+const autoRotateColor = useSetting<boolean>('tasks.autoRotateColor');
 const defaultColor = useSetting<string>('tasks.defaultColor');
 const colors = TASK_COLORS.map((c) => ({ key: c.key, color: c.bar, label: c.label }));
 
@@ -81,7 +82,10 @@ const order = [1, 2, 3, 4, 5, 6, 0];
       <FSettingsCard icon="forward" title="未完成自动顺延" description="过期 30 天内未完成的单日任务，每天自动移到今天（可在任务上单独设置）">
         <FToggle v-model="autoPostpone" />
       </FSettingsCard>
-      <FSettingsCard icon="color" title="新任务默认颜色">
+      <FSettingsCard icon="repeat" title="新建任务自动轮替颜色" description="开启后，每新建一条任务自动按预设色板依次切换颜色，不再使用固定默认颜色">
+        <FToggle v-model="autoRotateColor" />
+      </FSettingsCard>
+      <FSettingsCard v-if="!autoRotateColor" icon="color" title="新任务默认颜色">
         <FColorSwatches v-model="defaultColor" :colors="colors" allow-none :size="22" />
       </FSettingsCard>
     </FSettingsGroup>
